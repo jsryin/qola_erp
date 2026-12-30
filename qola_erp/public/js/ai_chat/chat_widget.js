@@ -35,6 +35,19 @@ frappe.provide("qola_erp.ai");
 		</svg>
 	`;
 
+	// 发送按钮向上箭头图标（与圆形悬浮球视觉统一，居中稳重）
+	const SEND_ICON_SVG = `
+		<svg class="qola-ai-send-svg" viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
+			<path
+				d="M12 18.5V6M12 6L6.75 11.25M12 6L17.25 11.25"
+				stroke="currentColor"
+				stroke-width="2.25"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+			/>
+		</svg>
+	`;
+
 	function escapeHtml(text) {
 		return String(text || "")
 			.replace(/&/g, "&amp;")
@@ -199,8 +212,9 @@ frappe.provide("qola_erp.ai");
 									placeholder="问我功能在哪、打开菜单或帮你填表…"
 									maxlength="3000"
 								></textarea>
-								<button type="button" class="qola-ai-send-btn" data-action="send" aria-label="发送">
-									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+								<button type="button" class="qola-ai-send-btn" data-action="send" aria-label="发送" title="发送">
+									<span class="qola-ai-send-icon" aria-hidden="true">${SEND_ICON_SVG}</span>
+									<span class="qola-ai-send-spinner" aria-hidden="true"></span>
 								</button>
 							</div>
 						</footer>
@@ -554,9 +568,13 @@ frappe.provide("qola_erp.ai");
 		}
 
 		setSending(flag) {
-			this.isSending = flag;
-			this.$sendBtn.prop("disabled", flag);
-			this.$input.prop("disabled", flag);
+			const sending = Boolean(flag);
+			this.isSending = sending;
+			this.$sendBtn
+				.prop("disabled", sending)
+				.toggleClass("is-sending", sending)
+				.attr("aria-busy", sending ? "true" : "false");
+			this.$input.prop("disabled", sending);
 		}
 
 		async handleSend() {
