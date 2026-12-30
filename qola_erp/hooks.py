@@ -40,8 +40,8 @@ app_include_js = [
 	"/assets/qola_erp/js/ai_chat/chat_widget.js",
 ]
 
-# 在 Desk 启动时注入轻量 AI 配置（走 Redis 缓存）
-boot_session = "qola_erp.ai.boot.extend_bootinfo"
+# 在 Desk 启动时实时注入轻量 AI 配置（走 Redis 缓存，不受 bootinfo 持久缓存影响）
+extend_bootinfo = ["qola_erp.ai.boot.extend_bootinfo"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/qola_erp/css/qola_erp.css"

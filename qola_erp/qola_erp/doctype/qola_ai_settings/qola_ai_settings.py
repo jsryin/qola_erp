@@ -14,6 +14,8 @@ class QolaAISettings(Document):
 		"""校验基础参数范围，防止非法配置影响对话请求。"""
 		if self.api_base_url:
 			self.api_base_url = self.api_base_url.strip().rstrip("/")
+		if self.api_key and not self.is_dummy_password(self.api_key):
+			self.api_key = self.api_key.strip()
 		if self.model_name:
 			self.model_name = self.model_name.strip()
 		if self.temperature is not None:
@@ -24,8 +26,36 @@ class QolaAISettings(Document):
 			self.request_timeout = 30
 
 	def on_update(self):
-		"""配置更新时主动清理缓存，避免读取到过期参数。"""
+		"""配置更新时清理缓存并在事务提交后通知前端同步轻量状态。"""
+		clear_ai_settings_cache()
+
+		conf = frappe.conf or {}
+		fallback_key = (conf.get("qola_ifm_api_key") or "").strip()
+		api_key = (self.get_password("api_key", raise_exception=False) or fallback_key).strip()
+		payload = {
+			"enabled": bool(self.enabled),
+			"configured": bool(api_key),
+		}
+		try:
+			frappe.publish_realtime(
+				event="qola_ai_config_updated",
+				message=payload,
+				after_commit=True,
+			)
+		except Exception:
+			pass
+
+
+def clear_ai_settings_cache() -> None:
+	"""立即及在事务结束后清理 AI 配置缓存，避免提交前并发读入脏数据。"""
+
+	def _delete_cache():
 		frappe.cache.delete_value(CACHE_KEY)
+
+	_delete_cache()
+	if hasattr(frappe.db, "after_commit"):
+		frappe.db.after_commit.add(_delete_cache)
+		frappe.db.after_rollback.add(_delete_cache)
 
 
 def get_ai_settings() -> dict:
@@ -38,7 +68,7 @@ def get_ai_settings() -> dict:
 	settings = {
 		"enabled": True,
 		"api_base_url": (conf.get("qola_ifm_base_url") or "https://api.ifm.ai/v1").rstrip("/"),
-		"api_key": conf.get("qola_ifm_api_key") or "",
+		"api_key": (conf.get("qola_ifm_api_key") or "").strip(),
 		"model_name": conf.get("qola_ifm_model") or "k2-horizon",
 		"temperature": 0.2,
 		"max_tokens": 2048,
@@ -48,7 +78,7 @@ def get_ai_settings() -> dict:
 
 	if frappe.db.exists("DocType", "Qola AI Settings"):
 		doc = frappe.get_cached_doc("Qola AI Settings")
-		api_key = doc.get_password("api_key", raise_exception=False) or settings["api_key"]
+		api_key = (doc.get_password("api_key", raise_exception=False) or settings["api_key"]).strip()
 		settings.update(
 			{
 				"enabled": bool(doc.enabled),

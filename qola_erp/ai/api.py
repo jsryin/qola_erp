@@ -11,6 +11,7 @@ import frappe
 from frappe import _
 
 from qola_erp.ai.client import QolaAIError, run_chat
+from qola_erp.qola_erp.doctype.qola_ai_settings.qola_ai_settings import get_client_boot_config
 
 
 def _parse_json_arg(raw, default):
@@ -27,6 +28,14 @@ def _parse_json_arg(raw, default):
 		except ValueError:
 			return default
 	return default
+
+
+@frappe.whitelist()
+def get_config() -> dict:
+	"""返回当前用户可用的轻量 AI 配置状态（走 Redis 缓存，绝不包含 API Key）。"""
+	if frappe.session.user == "Guest":
+		frappe.throw(_("请先登录后再使用智能助手。"), frappe.PermissionError)
+	return get_client_boot_config()
 
 
 @frappe.whitelist()

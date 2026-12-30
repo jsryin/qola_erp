@@ -93,9 +93,10 @@ frappe.provide("qola_erp.ai");
 
 	class QolaAIChatWidget {
 		constructor(bootConfig) {
-			this.config = bootConfig || {};
+			this.config = Object.assign({}, bootConfig);
 			this.isOpen = false;
 			this.isSending = false;
+			this.isRefreshingConfig = false;
 			this.activeRequestId = null;
 			this.messages = this.loadHistory();
 			// 撤销快照保存在当前页面内存（切页即失效，无需持久化）
@@ -292,8 +293,61 @@ frappe.provide("qola_erp.ai");
 			this.$drawer.attr("aria-hidden", "false");
 			this.updatePageContextBar();
 			this.scrollToBottom();
+			if (!this.config.configured) {
+				this.refreshConfig();
+			}
 			if (!isMobileViewport()) {
 				setTimeout(() => this.$input.trigger("focus"), 180);
+			}
+		}
+
+		applyConfig(nextConfig) {
+			if (!nextConfig || typeof nextConfig !== "object") return;
+			const prevConfigured = Boolean(this.config.configured);
+			const prevEnabled = Boolean(this.config.enabled);
+
+			if (typeof nextConfig.enabled === "boolean") {
+				this.config.enabled = nextConfig.enabled;
+			}
+			if (typeof nextConfig.configured === "boolean") {
+				this.config.configured = nextConfig.configured;
+			}
+			if (typeof nextConfig.is_admin === "boolean") {
+				this.config.is_admin = nextConfig.is_admin;
+			}
+			if (frappe.boot) {
+				frappe.boot.qola_ai = Object.assign({}, frappe.boot.qola_ai, this.config);
+			}
+
+			if (prevEnabled !== Boolean(this.config.enabled)) {
+				if (this.config.enabled) {
+					this.$root.show();
+				} else {
+					this.close();
+					this.$root.hide();
+				}
+			}
+
+			if (prevConfigured !== Boolean(this.config.configured) && !this.messages.length) {
+				this.renderMessages();
+			}
+		}
+
+		async refreshConfig() {
+			if (this.isRefreshingConfig) return;
+			this.isRefreshingConfig = true;
+			try {
+				const resp = await frappe.call({
+					method: "qola_erp.ai.api.get_config",
+					quiet: true,
+				});
+				if (resp && resp.message) {
+					this.applyConfig(resp.message);
+				}
+			} catch (_e) {
+				// 静默容错，不影响打开抽屉
+			} finally {
+				this.isRefreshingConfig = false;
 			}
 		}
 
@@ -554,6 +608,9 @@ frappe.provide("qola_erp.ai");
 					this.scrollToBottom();
 					return;
 				}
+				if (!this.config.configured) {
+					this.applyConfig({ configured: true });
+				}
 				const actions = Array.isArray(payload.actions) ? payload.actions : [];
 				let actionResults = [];
 
@@ -618,7 +675,29 @@ frappe.provide("qola_erp.ai");
 		}
 	}
 
+	function bindConfigRealtime() {
+		if (window.__qola_ai_config_realtime_bound) return;
+		if (!window.frappe || !frappe.realtime || typeof frappe.realtime.on !== "function") return;
+		if (!frappe.session || frappe.session.user === "Guest") return;
+
+		window.__qola_ai_config_realtime_bound = true;
+		frappe.realtime.on("qola_ai_config_updated", (data) => {
+			if (!data || typeof data !== "object") return;
+			if (qola_erp.ai.widget) {
+				qola_erp.ai.widget.applyConfig(data);
+				return;
+			}
+			if (frappe.boot) {
+				frappe.boot.qola_ai = Object.assign({}, frappe.boot.qola_ai, data);
+			}
+			if (data.enabled) {
+				mountWidget();
+			}
+		});
+	}
+
 	function mountWidget() {
+		bindConfigRealtime();
 		if (window.__qola_ai_widget_mounted) return;
 		if (!window.frappe || !frappe.boot || !frappe.session) return;
 		if (frappe.session.user === "Guest") return;
