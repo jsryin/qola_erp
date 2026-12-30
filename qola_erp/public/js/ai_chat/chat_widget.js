@@ -1,6 +1,6 @@
 /**
  * Qola 智能助手全局聊天组件（适配电脑端右侧抽屉 + 手机端底部抽屉）
- * 依赖：qola_erp.ai.ActionRunner
+ * 依赖：qola_erp.ai.MarkdownRenderer, qola_erp.ai.ActionRunner
  */
 
 frappe.provide("qola_erp.ai");
@@ -49,47 +49,7 @@ frappe.provide("qola_erp.ai");
 	`;
 
 	function escapeHtml(text) {
-		return String(text || "")
-			.replace(/&/g, "&amp;")
-			.replace(/</g, "&lt;")
-			.replace(/>/g, "&gt;")
-			.replace(/"/g, "&quot;")
-			.replace(/'/g, "&#39;");
-	}
-
-	/** 轻量安全 Markdown 渲染（防 XSS，仅处理常见排版） */
-	function renderMarkdown(rawText) {
-		let html = escapeHtml(rawText);
-		// 行内代码
-		html = html.replace(/`([^`\n]+)`/g, '<code class="qola-ai-inline-code">$1</code>');
-		// 加粗
-		html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-		// 列表行（- 或 1. 开头）
-		const lines = html.split("\n");
-		const out = [];
-		let inList = false;
-
-		for (const line of lines) {
-			const trimmed = line.trim();
-			const listMatch = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
-			if (listMatch) {
-				if (!inList) {
-					out.push('<ul class="qola-ai-md-list">');
-					inList = true;
-				}
-				out.push(`<li>${listMatch[1]}</li>`);
-			} else {
-				if (inList) {
-					out.push("</ul>");
-					inList = false;
-				}
-				if (trimmed) {
-					out.push(`<p>${line}</p>`);
-				}
-			}
-		}
-		if (inList) out.push("</ul>");
-		return out.join("");
+		return qola_erp.ai.MarkdownRenderer.escapeHtml(text);
 	}
 
 	function isMobileViewport() {
@@ -480,7 +440,7 @@ frappe.provide("qola_erp.ai");
 			const isUser = msg.role === "user";
 			const bodyHtml = isUser
 				? `<p>${escapeHtml(msg.content).replace(/\n/g, "<br>")}</p>`
-				: renderMarkdown(msg.content);
+				: `<div class="qola-ai-md">${qola_erp.ai.MarkdownRenderer.render(msg.content)}</div>`;
 
 			const $item = $(`
 				<div class="qola-ai-msg ${isUser ? "is-user" : "is-assistant"}">

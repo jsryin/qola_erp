@@ -36,6 +36,7 @@ app_license = "mit"
 # include js, css files in header of desk.html
 app_include_css = "/assets/qola_erp/css/qola_ai_chat.css"
 app_include_js = [
+	"/assets/qola_erp/js/ai_chat/markdown_renderer.js",
 	"/assets/qola_erp/js/ai_chat/action_runner.js",
 	"/assets/qola_erp/js/ai_chat/chat_widget.js",
 ]
