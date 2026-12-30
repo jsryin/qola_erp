@@ -12,6 +12,29 @@ frappe.provide("qola_erp.ai");
 	const MAX_STORED_MESSAGES = 30;
 	const MOBILE_BREAKPOINT = 768;
 
+	// 右下角悬浮入口 AI 流光星芒图标（独立常量，保持模板整洁）
+	const FAB_ICON_SVG = `
+		<svg class="qola-ai-fab-svg" viewBox="0 0 28 28" width="26" height="26" fill="none" aria-hidden="true">
+			<path
+				class="qola-ai-fab-spark-main"
+				d="M12 6C12.8 11.2 15.8 14.2 21 15C15.8 15.8 12.8 18.8 12 24C11.2 18.8 8.2 15.8 3 15C8.2 14.2 11.2 11.2 12 6Z"
+				fill="currentColor"
+			/>
+			<path
+				class="qola-ai-fab-spark-sub"
+				d="M21.2 3C21.6 5.4 23 6.8 25.4 7.2C23 7.6 21.6 9 21.2 11.4C20.8 9 19.4 7.6 17 7.2C19.4 6.8 20.8 5.4 21.2 3Z"
+				fill="currentColor"
+				fill-opacity="0.92"
+			/>
+			<path
+				class="qola-ai-fab-spark-dot"
+				d="M22 18C22.2 19.3 22.9 20 24.2 20.2C22.9 20.4 22.2 21.1 22 22.4C21.8 21.1 21.1 20.4 19.8 20.2C21.1 20 21.8 19.3 22 18Z"
+				fill="currentColor"
+				fill-opacity="0.78"
+			/>
+		</svg>
+	`;
+
 	function escapeHtml(text) {
 		return String(text || "")
 			.replace(/&/g, "&amp;")
@@ -137,14 +160,7 @@ frappe.provide("qola_erp.ai");
 			const html = `
 				<div class="qola-ai-root" aria-live="polite">
 					<button type="button" class="qola-ai-fab" aria-label="打开智能助手" title="Qola 智能助手">
-						<span class="qola-ai-fab-icon" aria-hidden="true">
-							<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-								<path d="M12 2a4 4 0 0 1 4 4v1h2a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-2l-4 4-4-4H6a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3h2V6a4 4 0 0 1 4-4z"/>
-								<circle cx="9" cy="12" r="1" fill="currentColor"/>
-								<circle cx="15" cy="12" r="1" fill="currentColor"/>
-							</svg>
-						</span>
-						<span class="qola-ai-fab-label">智能助手</span>
+						<span class="qola-ai-fab-icon" aria-hidden="true">${FAB_ICON_SVG}</span>
 					</button>
 
 					<div class="qola-ai-backdrop" data-action="close"></div>
