@@ -435,13 +435,6 @@
 	cursor: not-allowed;
 }
 
-.qola-ai-footer-tip {
-	margin-top: 6px;
-	font-size: 11px;
-	color: var(--qola-ai-muted);
-	text-align: center;
-}
-
 /* 自动填写字段后的淡蓝高亮提示动画 */
 .qola-ai-field-highlight {
 	border-radius: 8px;

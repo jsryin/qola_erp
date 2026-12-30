@@ -186,7 +186,6 @@ frappe.provide("qola_erp.ai");
 									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
 								</button>
 							</div>
-							<div class="qola-ai-footer-tip">自动填写仅作用于当前页面，不会自动保存，请核对后手动保存</div>
 						</footer>
 					</aside>
 				</div>
