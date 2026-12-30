@@ -65,6 +65,32 @@ frappe.provide("qola_erp.ai");
 		return `${STORAGE_PREFIX}${user}`;
 	}
 
+	/** 提取极简的历史动作摘要，供后端在多轮上下文中还原工具执行事实 */
+	function serializeHistoryActions(actionResults) {
+		if (!Array.isArray(actionResults) || !actionResults.length) return undefined;
+		const actions = [];
+		for (const item of actionResults) {
+			const act = item && item.action;
+			if (!act || !act.type) continue;
+			if (act.type === "navigate") {
+				actions.push({
+					type: "navigate",
+					target_type: act.target_type || "",
+					target_name: act.target_name || "",
+					view: act.view || "",
+					ok: Boolean(item.ok),
+				});
+			} else if (act.type === "fill_form") {
+				actions.push({
+					type: "fill_form",
+					doctype: act.doctype || "",
+					ok: Boolean(item.ok),
+				});
+			}
+		}
+		return actions.length ? actions : undefined;
+	}
+
 	class QolaAIChatWidget {
 		constructor(bootConfig) {
 			this.config = bootConfig || {};
@@ -476,14 +502,18 @@ frappe.provide("qola_erp.ai");
 			}
 
 			const userMsg = { role: "user", content: text };
-			// 过滤错误提示消息，避免将报错文案作为正常对话历史回传给模型
+			// 过滤错误提示消息，保留精简的已执行动作摘要，避免模型误以为纯文本即可触发页面操作
 			const historyPayload = this.messages
 				.filter((m) => !m.isError)
 				.slice(-12)
-				.map((m) => ({
-					role: m.role,
-					content: m.content,
-				}));
+				.map((m) => {
+					const entry = { role: m.role, content: m.content };
+					if (m.role === "assistant") {
+						const actions = serializeHistoryActions(m.actionResults);
+						if (actions) entry.actions = actions;
+					}
+					return entry;
+				});
 
 			this.messages.push(userMsg);
 			this.saveHistory();

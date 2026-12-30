@@ -85,7 +85,7 @@ TOOLS: list[dict] = [
 		"type": "function",
 		"function": {
 			"name": "navigate_to",
-			"description": "让用户浏览器跳转到对应的 ERPNext 菜单、列表页、新建单据页、单据详情页、报表、页面或工作区。当用户明确要求打开/进入某个菜单或新建某个单据时调用。",
+			"description": "让用户浏览器跳转到对应的 ERPNext 菜单、列表页、新建单据页、单据详情页、报表、页面或工作区。当用户明确要求打开/进入某个菜单、新建某个单据，或确认打开你刚推荐的页面时必须调用此工具；不调用此工具浏览器不会发生跳转。",
 			"parameters": {
 				"type": "object",
 				"properties": {

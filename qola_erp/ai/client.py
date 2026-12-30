@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import frappe
 import requests
@@ -16,6 +17,18 @@ from qola_erp.qola_erp.doctype.qola_ai_settings.qola_ai_settings import get_ai_s
 MAX_TOOL_ROUNDS = 5
 MAX_HISTORY_MESSAGES = 12
 THINKING_FIELDS = ("reasoning_content", "reasoning", "think")
+
+# 检测模型未调用工具却口头宣称“已打开/已跳转”或“已填写”的幻觉回复
+_FAKE_NAVIGATE_RE = re.compile(
+	r"(?:已(?:经)?(?:为[你您]|帮[你您])(?:打开|进入|跳转(?:到|至)?)"
+	r"|正在(?:为[你您]|帮[你您])(?:打开|跳转)"
+	r"|(?:^|[，。！？\s])已(?:成功)?(?:打开|跳转(?:到|至)))"
+)
+_FAKE_FILL_RE = re.compile(
+	r"(?:已(?:经)?(?:为[你您]|帮[你您]|自动)(?:填写|填入|填充)"
+	r"|(?:^|[，。！？\s])已(?:成功)?(?:填写|填入))"
+)
+_SYSTEM_NOTE_RE = re.compile(r"\n?\[系统记录：[^\n]*\]")
 
 # 复用进程级 HTTP Session，减少 TLS 握手开销
 _HTTP_SESSION = requests.Session()
@@ -76,19 +89,63 @@ def _build_system_prompt(page_context: dict, custom_prompt: str) -> str:
 【严格工作规范】
 1. 始终使用简体中文回复，表达简洁、条理清晰、通俗易懂。
 2. 回答“功能在哪/怎么用”时，优先调用 `search_menus` 查证当前用户真实可见的菜单路径与说明，不要凭空编造不存在的菜单。
-3. 当用户要求“打开/进入/新建某个页面或菜单”时，先用 `search_menus` 确认准确的英文 `name`，再调用 `navigate_to` 执行跳转。
+3. 当用户要求“打开/进入/新建/查看某个页面或菜单”，或同意你上一轮的打开建议（如回复“打开/好/是的”）时，先用 `search_menus` 确认准确的英文 `name`，再直接调用 `navigate_to` 执行跳转，无需再次反问确认。
 4. 当用户要求“填写/编辑/修改内容”时：
    - 先调用 `get_form_fields` 确认该单据准确的字段名(`fieldname`)和子表结构；
    - 若涉及 Link 类型字段（如客户、供应商、物料、仓库、公司等），先调用 `search_records` 确认系统中真实存在的记录值再填写；若未找到精确匹配，先列出候选或提示用户确认，不要瞎编；
    - 再调用 `fill_form` 生成页面自动填写指令；
    - 如果当前表单已提交(docstatus=1)或已取消(docstatus=2)，直接告知用户无法在当前单据上编辑。
 5. `fill_form` 只会在前端页面自动填值，绝不自动保存或提交。填写完成后请简明列出你填了哪些内容，并提醒用户核对后点击保存。
-6. 若用户无权限访问某功能，直接温和提示当前账号无对应权限即可。"""
+6. 你本身无法直接操作浏览器：只有在本轮真实调用 `navigate_to` 或 `fill_form` 且返回 `ok: true` 后，前端才会执行页面操作。严禁在未调用工具或工具失败的情况下口头回复“已为你打开/已为你填写”。历史消息中的 `[系统记录：...]` 仅用于标明过往轮次的工具执行事实，回复用户时不要输出该标记。
+7. 若用户无权限访问某功能，直接温和提示当前账号无对应权限即可。"""
 
 	if custom_prompt:
 		prompt += f"\n\n【企业补充业务说明】\n{custom_prompt}"
 
 	return prompt
+
+
+def _format_history_action_note(actions) -> str:
+	"""将历史轮次执行过的页面动作压缩为简短标记，避免模型误以为纯文本即可触发操作。"""
+	if not isinstance(actions, list) or not actions:
+		return ""
+	parts: list[str] = []
+	for act in actions[:5]:
+		if not isinstance(act, dict):
+			continue
+		act_type = act.get("type")
+		status = "成功" if act.get("ok", True) else "失败"
+		if act_type == "navigate":
+			target_type = str(act.get("target_type") or "").strip()[:30]
+			target_name = str(act.get("target_name") or "").strip()[:80]
+			view = str(act.get("view") or "").strip()[:20]
+			if target_name:
+				parts.append(f"navigate_to({target_type}, {target_name}, {view})={status}")
+		elif act_type == "fill_form":
+			doctype = str(act.get("doctype") or "").strip()[:80]
+			if doctype:
+				parts.append(f"fill_form({doctype})={status}")
+	if not parts:
+		return ""
+	return "\n[系统记录：本轮通过调用工具执行了页面操作：" + "；".join(parts) + "]"
+
+
+def _strip_system_notes(text: str) -> str:
+	"""清除模型可能模仿输出的系统记录标记，避免暴露给用户。"""
+	if not text or "[系统记录：" not in text:
+		return text
+	return _SYSTEM_NOTE_RE.sub("", text).strip()
+
+
+def _detect_unexecuted_action_claim(reply_text: str) -> str | None:
+	"""检测模型未产生任何前端动作却在文本中宣称已执行打开或填表的情况。"""
+	if not reply_text:
+		return None
+	if _FAKE_NAVIGATE_RE.search(reply_text):
+		return "navigate"
+	if _FAKE_FILL_RE.search(reply_text):
+		return "fill_form"
+	return None
 
 
 def _sanitize_history(history: list | None) -> list[dict]:
@@ -106,7 +163,12 @@ def _sanitize_history(history: list | None) -> list[dict]:
 		text = content.strip()
 		if not text:
 			continue
-		entry = {"role": role, "content": text[:2000]}
+		content_text = text[:2000]
+		if role == "assistant":
+			action_note = _format_history_action_note(item.get("actions"))
+			if action_note:
+				content_text = f"{content_text}{action_note}"
+		entry = {"role": role, "content": content_text}
 		if role == "assistant":
 			# IFM 等推理模型要求多轮历史中的每条 assistant 消息都必须携带思考字段
 			entry["reasoning_content"] = _extract_thinking(item)[:2000]
@@ -199,6 +261,7 @@ def run_chat(
 
 	pending_actions: list[dict] = []
 	tool_traces: list[str] = []
+	action_retried = False
 
 	_publish_status(request_id, "正在理解你的需求…")
 
@@ -211,9 +274,37 @@ def run_chat(
 		assistant_msg = choices[0].get("message") or {}
 		tool_calls = assistant_msg.get("tool_calls") or []
 
-		# 模型没有再发起工具调用，直接返回最终自然语言回复
+		# 模型没有再发起工具调用，先校验是否存在“未调工具却口头宣称已执行”的幻觉
 		if not tool_calls:
-			reply_text = (assistant_msg.get("content") or "").strip()
+			reply_text = _strip_system_notes((assistant_msg.get("content") or "").strip())
+			claimed_action = (
+				_detect_unexecuted_action_claim(reply_text)
+				if not pending_actions and not action_retried and _round < MAX_TOOL_ROUNDS - 1
+				else None
+			)
+			if claimed_action:
+				action_retried = True
+				tool_hint = "navigate_to" if claimed_action == "navigate" else "fill_form"
+				_publish_status(request_id, "正在确认并执行页面操作…")
+				messages.append(
+					{
+						"role": "assistant",
+						"content": assistant_msg.get("content") or "",
+						"reasoning_content": _extract_thinking(assistant_msg),
+					}
+				)
+				messages.append(
+					{
+						"role": "user",
+						"content": (
+							f"[系统纠偏] 你刚才只回复了文字，尚未调用 `{tool_hint}` 工具，"
+							"前端不会执行任何页面操作。如果确实需要执行，请现在立即调用对应工具"
+							"（如需确认英文名称或字段名，先查证再调用）；如果无法执行，请如实告知用户，不要说已完成。"
+						),
+					}
+				)
+				continue
+
 			if not reply_text and pending_actions:
 				reply_text = "已为你准备好页面操作，请查看页面变化。"
 			return {
