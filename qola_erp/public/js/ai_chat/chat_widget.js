@@ -420,7 +420,7 @@ frappe.provide("qola_erp.ai");
 			if (!this.messages.length) {
 				const configNotice = !this.config.configured
 					? `<div class="qola-ai-notice">
-							尚未配置 IFM API Key。${
+							尚未完成 AI 服务配置。${
 								this.config.is_admin
 									? '<button type="button" class="qola-ai-link-btn" data-card-action="open-settings">去配置 Qola AI Settings</button>'
 									: "请联系系统管理员完成配置。"

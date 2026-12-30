@@ -1,7 +1,7 @@
 # Copyright (c) 2026, jvx and contributors
 # For license information, please see license.txt
 
-"""IFM (docs.ifm.ai) OpenAI 兼容对话客户端与多轮工具调用编排。"""
+"""OpenAI 兼容对话客户端与多轮工具调用编排。"""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ _HTTP_SESSION = requests.Session()
 
 
 def _extract_thinking(msg: dict) -> str:
-	"""提取模型返回的思考内容，兼容 IFM / OpenAI 多种思考字段命名。"""
+	"""提取模型返回的思考内容，兼容主流推理模型的多种思考字段命名。"""
 	for field in THINKING_FIELDS:
 		value = msg.get(field)
 		if isinstance(value, str):
@@ -170,7 +170,7 @@ def _sanitize_history(history: list | None) -> list[dict]:
 				content_text = f"{content_text}{action_note}"
 		entry = {"role": role, "content": content_text}
 		if role == "assistant":
-			# IFM 等推理模型要求多轮历史中的每条 assistant 消息都必须携带思考字段
+			# 部分推理模型要求多轮历史中的每条 assistant 消息都携带思考字段
 			entry["reasoning_content"] = _extract_thinking(item)[:2000]
 		cleaned.append(entry)
 	return cleaned
@@ -180,8 +180,8 @@ class QolaAIError(Exception):
 	"""面向用户的可预期业务提示异常（在聊天框内温和展示，不触发全局错误弹窗）。"""
 
 
-def _call_ifm_completions(settings: dict, messages: list[dict]) -> dict:
-	"""调用 IFM (docs.ifm.ai) OpenAI 兼容的 /chat/completions 接口。"""
+def _call_chat_completions(settings: dict, messages: list[dict]) -> dict:
+	"""调用 OpenAI 兼容的 /chat/completions 接口。"""
 	base_url = settings["api_base_url"].rstrip("/")
 	endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
 
@@ -209,7 +209,7 @@ def _call_ifm_completions(settings: dict, messages: list[dict]) -> dict:
 		raise QolaAIError("智能助手请求超时，请稍后重试或适当增大 Qola AI Settings 中的超时时间。")
 	except requests.RequestException as exc:
 		frappe.log_error(title="Qola AI 网络异常", message=str(exc))
-		raise QolaAIError("无法连接到 AI 服务（api.ifm.ai），请检查网络连通性与 API 地址配置。")
+		raise QolaAIError("无法连接到 AI 服务，请检查网络连通性与 API 地址配置。")
 
 	if resp.status_code == 401:
 		raise QolaAIError("AI 服务鉴权失败（401），请检查 Qola AI Settings 中的 API Key 是否有效。")
@@ -249,8 +249,12 @@ def run_chat(
 	settings = get_ai_settings()
 	if not settings.get("enabled"):
 		raise QolaAIError("智能助手当前已停用，请在 Qola AI Settings 中启用。")
+	if not settings.get("api_base_url"):
+		raise QolaAIError("尚未配置 AI API 地址，请联系系统管理员在「Qola AI Settings」中完成配置。")
 	if not settings.get("api_key"):
-		raise QolaAIError("尚未配置 IFM API Key，请联系系统管理员在「Qola AI Settings」中完成配置。")
+		raise QolaAIError("尚未配置 AI API Key，请联系系统管理员在「Qola AI Settings」中完成配置。")
+	if not settings.get("model_name"):
+		raise QolaAIError("尚未配置 AI 模型名称，请联系系统管理员在「Qola AI Settings」中完成配置。")
 
 	page_ctx = page_context if isinstance(page_context, dict) else {}
 	messages: list[dict] = [
@@ -266,7 +270,7 @@ def run_chat(
 	_publish_status(request_id, "正在理解你的需求…")
 
 	for _round in range(MAX_TOOL_ROUNDS):
-		data = _call_ifm_completions(settings, messages)
+		data = _call_chat_completions(settings, messages)
 		choices = data.get("choices") or []
 		if not choices:
 			raise QolaAIError("AI 服务未返回有效回复，请稍后重试。")

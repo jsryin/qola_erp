@@ -16,7 +16,7 @@ from qola_erp.ai.metadata import (
 	validate_fill_payload,
 )
 
-# 符合 OpenAI / IFM Function Calling 规范的工具列表
+# 符合 OpenAI Function Calling 规范的工具列表
 TOOLS: list[dict] = [
 	{
 		"type": "function",

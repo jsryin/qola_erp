@@ -29,12 +29,13 @@ class QolaAISettings(Document):
 		"""配置更新时清理缓存并在事务提交后通知前端同步轻量状态。"""
 		clear_ai_settings_cache()
 
-		conf = frappe.conf or {}
-		fallback_key = (conf.get("qola_ifm_api_key") or "").strip()
-		api_key = (self.get_password("api_key", raise_exception=False) or fallback_key).strip()
+		defaults = _get_conf_defaults()
+		api_base_url = (self.api_base_url or defaults["api_base_url"]).strip().rstrip("/")
+		api_key = (self.get_password("api_key", raise_exception=False) or defaults["api_key"]).strip()
+		model_name = (self.model_name or defaults["model_name"]).strip()
 		payload = {
 			"enabled": bool(self.enabled),
-			"configured": bool(api_key),
+			"configured": _is_ai_configured(api_base_url, api_key, model_name),
 		}
 		try:
 			frappe.publish_realtime(
@@ -44,6 +45,21 @@ class QolaAISettings(Document):
 			)
 		except Exception:
 			pass
+
+
+def _get_conf_defaults() -> dict[str, str]:
+	"""从站点配置读取 AI 服务默认连接参数。"""
+	conf = frappe.conf or {}
+	return {
+		"api_base_url": (conf.get("qola_ai_base_url") or "").strip().rstrip("/"),
+		"api_key": (conf.get("qola_ai_api_key") or "").strip(),
+		"model_name": (conf.get("qola_ai_model") or "").strip(),
+	}
+
+
+def _is_ai_configured(api_base_url: str, api_key: str, model_name: str) -> bool:
+	"""判断是否已具备调用 AI 服务所需的全部基础配置。"""
+	return bool(api_base_url and api_key and model_name)
 
 
 def clear_ai_settings_cache() -> None:
@@ -64,12 +80,12 @@ def get_ai_settings() -> dict:
 	if cached:
 		return cached
 
-	conf = frappe.conf or {}
+	defaults = _get_conf_defaults()
 	settings = {
 		"enabled": True,
-		"api_base_url": (conf.get("qola_ifm_base_url") or "https://api.ifm.ai/v1").rstrip("/"),
-		"api_key": (conf.get("qola_ifm_api_key") or "").strip(),
-		"model_name": conf.get("qola_ifm_model") or "k2-horizon",
+		"api_base_url": defaults["api_base_url"],
+		"api_key": defaults["api_key"],
+		"model_name": defaults["model_name"],
 		"temperature": 0.2,
 		"max_tokens": 2048,
 		"request_timeout": 30,
@@ -104,6 +120,10 @@ def get_client_boot_config() -> dict:
 	roles = frappe.get_roles()
 	return {
 		"enabled": bool(settings.get("enabled")),
-		"configured": bool(settings.get("api_key")),
+		"configured": _is_ai_configured(
+			settings.get("api_base_url", ""),
+			settings.get("api_key", ""),
+			settings.get("model_name", ""),
+		),
 		"is_admin": "System Manager" in roles,
 	}
