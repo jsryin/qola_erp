@@ -1,0 +1,605 @@
+/**
+ * Qola 智能助手全局聊天组件（适配电脑端右侧抽屉 + 手机端底部抽屉）
+ * 依赖：qola_erp.ai.ActionRunner
+ */
+
+frappe.provide("qola_erp.ai");
+
+(function () {
+	"use strict";
+
+	const STORAGE_PREFIX = "qola_ai_chat_v1_";
+	const MAX_STORED_MESSAGES = 30;
+	const MOBILE_BREAKPOINT = 768;
+
+	function escapeHtml(text) {
+		return String(text || "")
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&#39;");
+	}
+
+	/** 轻量安全 Markdown 渲染（防 XSS，仅处理常见排版） */
+	function renderMarkdown(rawText) {
+		let html = escapeHtml(rawText);
+		// 行内代码
+		html = html.replace(/`([^`\n]+)`/g, '<code class="qola-ai-inline-code">$1</code>');
+		// 加粗
+		html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+		// 列表行（- 或 1. 开头）
+		const lines = html.split("\n");
+		const out = [];
+		let inList = false;
+
+		for (const line of lines) {
+			const trimmed = line.trim();
+			const listMatch = trimmed.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+			if (listMatch) {
+				if (!inList) {
+					out.push('<ul class="qola-ai-md-list">');
+					inList = true;
+				}
+				out.push(`<li>${listMatch[1]}</li>`);
+			} else {
+				if (inList) {
+					out.push("</ul>");
+					inList = false;
+				}
+				if (trimmed) {
+					out.push(`<p>${line}</p>`);
+				}
+			}
+		}
+		if (inList) out.push("</ul>");
+		return out.join("");
+	}
+
+	function isMobileViewport() {
+		return window.innerWidth < MOBILE_BREAKPOINT;
+	}
+
+	function getStorageKey() {
+		const user = (frappe.session && frappe.session.user) || "user";
+		return `${STORAGE_PREFIX}${user}`;
+	}
+
+	class QolaAIChatWidget {
+		constructor(bootConfig) {
+			this.config = bootConfig || {};
+			this.isOpen = false;
+			this.isSending = false;
+			this.activeRequestId = null;
+			this.messages = this.loadHistory();
+			// 撤销快照保存在当前页面内存（切页即失效，无需持久化）
+			this.undoSnapshots = new Map();
+
+			this.buildDom();
+			this.bindEvents();
+			this.renderMessages();
+			this.updatePageContextBar();
+		}
+
+		loadHistory() {
+			try {
+				const raw = sessionStorage.getItem(getStorageKey());
+				const parsed = raw ? JSON.parse(raw) : [];
+				return Array.isArray(parsed) ? parsed.slice(-MAX_STORED_MESSAGES) : [];
+			} catch (_e) {
+				return [];
+			}
+		}
+
+		saveHistory() {
+			try {
+				const trimmed = this.messages.slice(-MAX_STORED_MESSAGES);
+				sessionStorage.setItem(getStorageKey(), JSON.stringify(trimmed));
+			} catch (_e) {
+				// 忽略隐私模式下 sessionStorage 限制
+			}
+		}
+
+		buildDom() {
+			const adminBtn = this.config.is_admin
+				? `<button type="button" class="qola-ai-icon-btn" data-action="settings" title="打开 AI 配置">
+						<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+					</button>`
+				: "";
+
+			const html = `
+				<div class="qola-ai-root" aria-live="polite">
+					<button type="button" class="qola-ai-fab" aria-label="打开智能助手" title="Qola 智能助手">
+						<span class="qola-ai-fab-icon" aria-hidden="true">
+							<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+								<path d="M12 2a4 4 0 0 1 4 4v1h2a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3h-2l-4 4-4-4H6a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3h2V6a4 4 0 0 1 4-4z"/>
+								<circle cx="9" cy="12" r="1" fill="currentColor"/>
+								<circle cx="15" cy="12" r="1" fill="currentColor"/>
+							</svg>
+						</span>
+						<span class="qola-ai-fab-label">智能助手</span>
+					</button>
+
+					<div class="qola-ai-backdrop" data-action="close"></div>
+
+					<aside class="qola-ai-drawer" role="dialog" aria-label="Qola 智能助手" aria-hidden="true">
+						<div class="qola-ai-mobile-handle" aria-hidden="true"><span></span></div>
+						<header class="qola-ai-header">
+							<div class="qola-ai-title-wrap">
+								<span class="qola-ai-dot"></span>
+								<div>
+									<div class="qola-ai-title">Qola 智能助手</div>
+									<div class="qola-ai-context-bar" data-role="context-bar">正在感知当前页面…</div>
+								</div>
+							</div>
+							<div class="qola-ai-header-actions">
+								${adminBtn}
+								<button type="button" class="qola-ai-icon-btn" data-action="clear" title="清空对话">
+									<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+								</button>
+								<button type="button" class="qola-ai-icon-btn" data-action="close" title="收起 (Esc)">
+									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+								</button>
+							</div>
+						</header>
+
+						<div class="qola-ai-body" data-role="messages"></div>
+
+						<div class="qola-ai-suggestions" data-role="suggestions"></div>
+
+						<footer class="qola-ai-footer">
+							<div class="qola-ai-input-box">
+								<textarea
+									class="qola-ai-textarea"
+									data-role="input"
+									rows="1"
+									placeholder="问我功能在哪、打开菜单或帮你填表…"
+									maxlength="3000"
+								></textarea>
+								<button type="button" class="qola-ai-send-btn" data-action="send" aria-label="发送">
+									<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+								</button>
+							</div>
+							<div class="qola-ai-footer-tip">自动填写仅作用于当前页面，不会自动保存，请核对后手动保存</div>
+						</footer>
+					</aside>
+				</div>
+			`;
+
+			this.$root = $(html).appendTo(document.body);
+			this.$fab = this.$root.find(".qola-ai-fab");
+			this.$drawer = this.$root.find(".qola-ai-drawer");
+			this.$messages = this.$root.find('[data-role="messages"]');
+			this.$suggestions = this.$root.find('[data-role="suggestions"]');
+			this.$contextBar = this.$root.find('[data-role="context-bar"]');
+			this.$input = this.$root.find('[data-role="input"]');
+			this.$sendBtn = this.$root.find('[data-action="send"]');
+		}
+
+		bindEvents() {
+			this.$fab.on("click", () => this.open());
+			this.$root.on("click", '[data-action="close"]', () => this.close());
+			this.$root.on("click", '[data-action="clear"]', () => this.clearChat());
+			this.$root.on("click", '[data-action="settings"]', () => {
+				frappe.route_flags.jump = true;
+				frappe.set_route("Form", "Qola AI Settings", "Qola AI Settings");
+				if (isMobileViewport()) this.close();
+			});
+			this.$sendBtn.on("click", () => this.handleSend());
+
+			// 输入框自适应高度 & 键盘快捷键（PC 端 Enter 发送，Shift+Enter 换行）
+			this.$input.on("input", () => this.autoResizeInput());
+			this.$input.on("keydown", (e) => {
+				if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !isMobileViewport()) {
+					e.preventDefault();
+					this.handleSend();
+				}
+			});
+
+			// Esc 快捷收起
+			$(document).on("keydown.qola_ai", (e) => {
+				if (e.key === "Escape" && this.isOpen) {
+					this.close();
+				}
+			});
+
+			// 快捷提示点击
+			this.$suggestions.on("click", ".qola-ai-chip", (e) => {
+				const text = $(e.currentTarget).data("prompt");
+				if (text) {
+					this.$input.val(text);
+					this.autoResizeInput();
+					this.handleSend();
+				}
+			});
+
+			// 动作卡片按钮委托（重新打开菜单 / 撤销填表 / 手机端查看页面）
+			this.$messages.on("click", "[data-card-action]", async (e) => {
+				const $btn = $(e.currentTarget);
+				const cardAction = $btn.data("card-action");
+
+				if (cardAction === "re-navigate") {
+					const payload = $btn.data("payload");
+					if (payload) {
+						await qola_erp.ai.ActionRunner.executeNavigate(payload);
+						if (isMobileViewport()) this.close();
+					}
+				} else if (cardAction === "undo-fill") {
+					const snapId = $btn.data("snapshot-id");
+					const snap = this.undoSnapshots.get(snapId);
+					const res = await qola_erp.ai.ActionRunner.undoFill(snap);
+					if (res.ok) {
+						$btn.prop("disabled", true).text("已撤销");
+						this.undoSnapshots.delete(snapId);
+					} else {
+						frappe.show_alert({ message: res.message, indicator: "orange" });
+					}
+				} else if (cardAction === "view-page") {
+					this.close();
+				} else if (cardAction === "open-settings") {
+					frappe.route_flags.jump = true;
+					frappe.set_route("Form", "Qola AI Settings", "Qola AI Settings");
+					if (isMobileViewport()) this.close();
+				}
+			});
+
+			// 路由切换时实时更新顶部上下文感知条与场景快捷问题
+			if (frappe.router && typeof frappe.router.on === "function") {
+				frappe.router.on("change", () => {
+					setTimeout(() => this.updatePageContextBar(), 220);
+				});
+			}
+
+			// 订阅后端工具调用进度推送
+			if (frappe.realtime && typeof frappe.realtime.on === "function") {
+				frappe.realtime.on("qola_ai_status", (data) => {
+					if (!data || !this.activeRequestId || data.request_id !== this.activeRequestId) {
+						return;
+					}
+					this.updateThinkingText(data.text);
+				});
+			}
+		}
+
+		open() {
+			this.isOpen = true;
+			this.$root.addClass("is-open");
+			this.$drawer.attr("aria-hidden", "false");
+			this.updatePageContextBar();
+			this.scrollToBottom();
+			if (!isMobileViewport()) {
+				setTimeout(() => this.$input.trigger("focus"), 180);
+			}
+		}
+
+		close() {
+			this.isOpen = false;
+			this.$root.removeClass("is-open");
+			this.$drawer.attr("aria-hidden", "true");
+		}
+
+		clearChat() {
+			if (this.isSending) return;
+			this.messages = [];
+			this.undoSnapshots.clear();
+			this.saveHistory();
+			this.renderMessages();
+		}
+
+		autoResizeInput() {
+			const el = this.$input[0];
+			if (!el) return;
+			el.style.height = "auto";
+			el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+		}
+
+		updatePageContextBar() {
+			const ctx = qola_erp.ai.ActionRunner.getPageContext();
+			let label = "系统主页";
+			if (ctx.doctype) {
+				const dtLabel = __(ctx.doctype);
+				label = ctx.is_new ? `${dtLabel}（新建）` : `${dtLabel} · ${ctx.docname}`;
+			} else if (ctx.list_doctype) {
+				label = `${__(ctx.list_doctype)}列表`;
+			} else if (ctx.title) {
+				label = ctx.title;
+			}
+			this.$contextBar.text(`当前：${label}`);
+			this.renderSuggestions(ctx);
+		}
+
+		renderSuggestions(ctx) {
+			if (this.messages.length > 0) {
+				this.$suggestions.empty().hide();
+				return;
+			}
+
+			const chips = ctx.doctype
+				? [
+						`介绍当前「${__(ctx.doctype)}」有哪些必填项和作用`,
+						`帮我在当前表单自动填写一组测试数据`,
+						`采购订单和销售订单在哪里打开？`,
+					]
+				: [
+						"系统里有哪些主要功能模块？",
+						"采购订单在哪里？帮我打开",
+						"帮我新建一张销售订单",
+					];
+
+			const html = chips
+				.map(
+					(text) =>
+						`<button type="button" class="qola-ai-chip" data-prompt="${escapeHtml(text)}">${escapeHtml(text)}</button>`
+				)
+				.join("");
+			this.$suggestions.html(html).show();
+		}
+
+		renderMessages() {
+			this.$messages.empty();
+
+			if (!this.messages.length) {
+				const configNotice = !this.config.configured
+					? `<div class="qola-ai-notice">
+							尚未配置 IFM API Key。${
+								this.config.is_admin
+									? '<button type="button" class="qola-ai-link-btn" data-card-action="open-settings">去配置 Qola AI Settings</button>'
+									: "请联系系统管理员完成配置。"
+							}
+						</div>`
+					: "";
+
+				this.$messages.html(`
+					<div class="qola-ai-welcome">
+						<div class="qola-ai-welcome-title">你好，我是 Qola 智能助手</div>
+						<p class="qola-ai-welcome-desc">我可以帮你快速查找 ERPNext 功能入口与说明、一键打开菜单，还能在表单页自动帮你填写内容。</p>
+						${configNotice}
+					</div>
+				`);
+				this.renderSuggestions(qola_erp.ai.ActionRunner.getPageContext());
+				return;
+			}
+
+			this.$suggestions.empty().hide();
+			for (const msg of this.messages) {
+				this.appendMessageDom(msg);
+			}
+			this.scrollToBottom();
+		}
+
+		appendMessageDom(msg) {
+			const isUser = msg.role === "user";
+			const bodyHtml = isUser
+				? `<p>${escapeHtml(msg.content).replace(/\n/g, "<br>")}</p>`
+				: renderMarkdown(msg.content);
+
+			const $item = $(`
+				<div class="qola-ai-msg ${isUser ? "is-user" : "is-assistant"}">
+					<div class="qola-ai-bubble">${bodyHtml}</div>
+				</div>
+			`);
+
+			if (!isUser && Array.isArray(msg.actionResults) && msg.actionResults.length) {
+				const $cards = $('<div class="qola-ai-action-list"></div>');
+				for (const item of msg.actionResults) {
+					const statusClass = item.ok ? "is-ok" : "is-warn";
+					const $card = $(`
+						<div class="qola-ai-action-card ${statusClass}">
+							<div class="qola-ai-action-summary">${escapeHtml(item.summary || "")}</div>
+						</div>
+					`);
+
+					if (Array.isArray(item.details) && item.details.length) {
+						const listHtml = item.details
+							.slice(0, 8)
+							.map((line) => `<li>${escapeHtml(line)}</li>`)
+							.join("");
+						$card.append(`<ul class="qola-ai-action-details">${listHtml}</ul>`);
+					}
+
+					const $btns = $('<div class="qola-ai-action-btns"></div>');
+					if (item.action && item.action.type === "navigate") {
+						const $reopen = $(
+							'<button type="button" class="qola-ai-mini-btn" data-card-action="re-navigate">再次打开</button>'
+						);
+						$reopen.data("payload", item.action);
+						$btns.append($reopen);
+					}
+					if (item.snapshotId && this.undoSnapshots.has(item.snapshotId)) {
+						$btns.append(
+							`<button type="button" class="qola-ai-mini-btn" data-card-action="undo-fill" data-snapshot-id="${escapeHtml(item.snapshotId)}">撤销填写</button>`
+						);
+					}
+					if (item.ok && isMobileViewport()) {
+						$btns.append(
+							'<button type="button" class="qola-ai-mini-btn is-primary" data-card-action="view-page">查看页面</button>'
+						);
+					}
+					if ($btns.children().length) {
+						$card.append($btns);
+					}
+					$cards.append($card);
+				}
+				$item.find(".qola-ai-bubble").append($cards);
+			}
+
+			this.$messages.append($item);
+		}
+
+		showThinking(text) {
+			this.removeThinking();
+			const $node = $(`
+				<div class="qola-ai-msg is-assistant is-thinking" data-role="thinking">
+					<div class="qola-ai-bubble">
+						<span class="qola-ai-spinner" aria-hidden="true"></span>
+						<span class="qola-ai-thinking-text">${escapeHtml(text || "正在思考…")}</span>
+					</div>
+				</div>
+			`);
+			this.$messages.append($node);
+			this.scrollToBottom();
+		}
+
+		updateThinkingText(text) {
+			const $txt = this.$messages.find('[data-role="thinking"] .qola-ai-thinking-text');
+			if ($txt.length && text) {
+				$txt.text(text);
+			}
+		}
+
+		removeThinking() {
+			this.$messages.find('[data-role="thinking"]').remove();
+		}
+
+		scrollToBottom() {
+			const el = this.$messages[0];
+			if (el) {
+				el.scrollTop = el.scrollHeight;
+			}
+		}
+
+		setSending(flag) {
+			this.isSending = flag;
+			this.$sendBtn.prop("disabled", flag);
+			this.$input.prop("disabled", flag);
+		}
+
+		async handleSend() {
+			if (this.isSending) return;
+			const text = String(this.$input.val() || "").trim();
+			if (!text) return;
+
+			// 首次发送先清掉欢迎态
+			if (!this.messages.length) {
+				this.$messages.empty();
+				this.$suggestions.empty().hide();
+			}
+
+			const userMsg = { role: "user", content: text };
+			// 过滤错误提示消息，避免将报错文案作为正常对话历史回传给模型
+			const historyPayload = this.messages
+				.filter((m) => !m.isError)
+				.slice(-12)
+				.map((m) => ({
+					role: m.role,
+					content: m.content,
+				}));
+
+			this.messages.push(userMsg);
+			this.saveHistory();
+			this.appendMessageDom(userMsg);
+
+			this.$input.val("");
+			this.autoResizeInput();
+			this.setSending(true);
+
+			const requestId = `qai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+			this.activeRequestId = requestId;
+			this.showThinking("正在理解你的需求…");
+
+			const pageContext = qola_erp.ai.ActionRunner.getPageContext();
+
+			try {
+				const resp = await frappe.call({
+					method: "qola_erp.ai.api.chat",
+					args: {
+						message: text,
+						history: JSON.stringify(historyPayload),
+						page_context: JSON.stringify(pageContext),
+						request_id: requestId,
+					},
+					quiet: true,
+				});
+
+				const payload = (resp && resp.message) || {};
+				if (payload.ok === false) {
+					this.removeThinking();
+					const warnMsg = {
+						role: "assistant",
+						content: `⚠️ ${payload.error || "请求未能完成，请稍后重试。"}`,
+						isError: true,
+					};
+					this.messages.push(warnMsg);
+					this.saveHistory();
+					this.appendMessageDom(warnMsg);
+					this.scrollToBottom();
+					return;
+				}
+				const actions = Array.isArray(payload.actions) ? payload.actions : [];
+				let actionResults = [];
+
+				if (actions.length) {
+					this.updateThinkingText("正在执行页面操作…");
+					const rawResults = await qola_erp.ai.ActionRunner.runActions(actions);
+					actionResults = rawResults.map((r) => {
+						const item = {
+							ok: r.ok,
+							summary: r.summary,
+							details: r.details || [],
+							action: r.action,
+						};
+						if (r.undo_snapshot) {
+							const snapId = `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+							this.undoSnapshots.set(snapId, r.undo_snapshot);
+							item.snapshotId = snapId;
+						}
+						return item;
+					});
+					this.updatePageContextBar();
+				}
+
+				this.removeThinking();
+				const assistantMsg = {
+					role: "assistant",
+					content: payload.reply || "已完成处理。",
+					actionResults,
+				};
+				this.messages.push(assistantMsg);
+				this.saveHistory();
+				this.appendMessageDom(assistantMsg);
+				this.scrollToBottom();
+			} catch (err) {
+				this.removeThinking();
+				let errText = "请求失败，请稍后重试。";
+				if (err && err._server_messages) {
+					try {
+						const msgs = JSON.parse(err._server_messages);
+						const first = msgs && msgs[0] ? JSON.parse(msgs[0]) : null;
+						if (first && first.message) {
+							errText = $("<div>").html(first.message).text();
+						}
+					} catch (_e) {
+						// 保留默认提示
+					}
+				} else if (err && err.message) {
+					errText = err.message;
+				}
+				const errMsg = { role: "assistant", content: `⚠️ ${errText}`, isError: true };
+				this.messages.push(errMsg);
+				this.saveHistory();
+				this.appendMessageDom(errMsg);
+				this.scrollToBottom();
+			} finally {
+				this.activeRequestId = null;
+				this.setSending(false);
+				if (this.isOpen && !isMobileViewport()) {
+					this.$input.trigger("focus");
+				}
+			}
+		}
+	}
+
+	function mountWidget() {
+		if (window.__qola_ai_widget_mounted) return;
+		if (!window.frappe || !frappe.boot || !frappe.session) return;
+		if (frappe.session.user === "Guest") return;
+
+		const bootConfig = frappe.boot.qola_ai;
+		if (!bootConfig || !bootConfig.enabled) return;
+
+		window.__qola_ai_widget_mounted = true;
+		qola_erp.ai.widget = new QolaAIChatWidget(bootConfig);
+	}
+
+	$(document).ready(mountWidget);
+})();

@@ -1,0 +1,562 @@
+/* Qola 智能助手全局样式：复用 Frappe 主题变量，天然适配亮暗模式及电脑/手机双端 */
+
+.qola-ai-root {
+	--qola-ai-accent: var(--primary, #171717);
+	--qola-ai-surface: var(--card-bg, #ffffff);
+	--qola-ai-surface-subtle: var(--control-bg, #f4f5f6);
+	--qola-ai-border: var(--border-color, #e2e6ea);
+	--qola-ai-text: var(--text-color, #1f272e);
+	--qola-ai-muted: var(--text-muted, #687178);
+	--qola-ai-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+	--qola-ai-z: 1045;
+}
+
+/* 悬浮入口按钮（电脑端带文字胶囊） */
+.qola-ai-fab {
+	position: fixed;
+	right: 22px;
+	bottom: 24px;
+	z-index: var(--qola-ai-z);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	height: 44px;
+	padding: 0 16px 0 14px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 999px;
+	background: var(--qola-ai-accent);
+	color: #ffffff;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+	transition: transform 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.qola-ai-fab:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+}
+
+.qola-ai-fab-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.qola-ai-root.is-open .qola-ai-fab {
+	opacity: 0;
+	pointer-events: none;
+	transform: scale(0.9);
+}
+
+/* 遮罩层：电脑端不遮挡左侧表单，仅手机端生效 */
+.qola-ai-backdrop {
+	display: none;
+}
+
+/* 右侧抽屉容器（电脑端） */
+.qola-ai-drawer {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: calc(var(--qola-ai-z) + 2);
+	width: 400px;
+	max-width: 92vw;
+	display: flex;
+	flex-direction: column;
+	background: var(--qola-ai-surface);
+	color: var(--qola-ai-text);
+	border-left: 1px solid var(--qola-ai-border);
+	box-shadow: var(--qola-ai-shadow);
+	transform: translateX(104%);
+	transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.qola-ai-root.is-open .qola-ai-drawer {
+	transform: translateX(0);
+}
+
+.qola-ai-mobile-handle {
+	display: none;
+}
+
+/* 头部 */
+.qola-ai-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 12px 14px;
+	border-bottom: 1px solid var(--qola-ai-border);
+	flex-shrink: 0;
+}
+
+.qola-ai-title-wrap {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+}
+
+.qola-ai-dot {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: #22c55e;
+	flex-shrink: 0;
+}
+
+.qola-ai-title {
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.25;
+}
+
+.qola-ai-context-bar {
+	font-size: 11px;
+	color: var(--qola-ai-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: 230px;
+	margin-top: 2px;
+}
+
+.qola-ai-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex-shrink: 0;
+}
+
+.qola-ai-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--qola-ai-muted);
+	cursor: pointer;
+	transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.qola-ai-icon-btn:hover {
+	background: var(--qola-ai-surface-subtle);
+	color: var(--qola-ai-text);
+}
+
+/* 消息主体 */
+.qola-ai-body {
+	flex: 1;
+	overflow-y: auto;
+	padding: 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	-webkit-overflow-scrolling: touch;
+}
+
+.qola-ai-welcome {
+	padding: 18px 14px;
+	border-radius: 12px;
+	background: var(--qola-ai-surface-subtle);
+	border: 1px solid var(--qola-ai-border);
+}
+
+.qola-ai-welcome-title {
+	font-size: 15px;
+	font-weight: 600;
+	margin-bottom: 6px;
+}
+
+.qola-ai-welcome-desc {
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--qola-ai-muted);
+	margin: 0;
+}
+
+.qola-ai-notice {
+	margin-top: 10px;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: rgba(245, 158, 11, 0.12);
+	color: var(--qola-ai-text);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.qola-ai-link-btn {
+	border: none;
+	background: none;
+	padding: 0;
+	margin-left: 4px;
+	color: var(--blue-500, #2490ef);
+	text-decoration: underline;
+	cursor: pointer;
+	font-size: 12px;
+}
+
+.qola-ai-msg {
+	display: flex;
+	max-width: 100%;
+}
+
+.qola-ai-msg.is-user {
+	justify-content: flex-end;
+}
+
+.qola-ai-msg.is-assistant {
+	justify-content: flex-start;
+}
+
+.qola-ai-bubble {
+	max-width: 88%;
+	padding: 10px 13px;
+	border-radius: 12px;
+	font-size: 13px;
+	line-height: 1.6;
+	word-break: break-word;
+}
+
+.qola-ai-bubble p {
+	margin: 0 0 6px;
+}
+
+.qola-ai-bubble p:last-child {
+	margin-bottom: 0;
+}
+
+.qola-ai-msg.is-user .qola-ai-bubble {
+	background: var(--qola-ai-accent);
+	color: #ffffff;
+	border-bottom-right-radius: 4px;
+}
+
+.qola-ai-msg.is-assistant .qola-ai-bubble {
+	background: var(--qola-ai-surface-subtle);
+	color: var(--qola-ai-text);
+	border: 1px solid var(--qola-ai-border);
+	border-bottom-left-radius: 4px;
+}
+
+.qola-ai-inline-code {
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: rgba(127, 127, 127, 0.16);
+	font-size: 12px;
+}
+
+.qola-ai-md-list {
+	margin: 4px 0 6px;
+	padding-left: 18px;
+}
+
+.qola-ai-md-list li {
+	margin-bottom: 3px;
+}
+
+/* 思考状态指示 */
+.qola-ai-msg.is-thinking .qola-ai-bubble {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--qola-ai-muted);
+}
+
+.qola-ai-spinner {
+	width: 14px;
+	height: 14px;
+	border: 2px solid var(--qola-ai-border);
+	border-top-color: var(--qola-ai-accent);
+	border-radius: 50%;
+	animation: qola-ai-spin 0.8s linear infinite;
+	flex-shrink: 0;
+}
+
+@keyframes qola-ai-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* 页面执行动作卡片 */
+.qola-ai-action-list {
+	margin-top: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.qola-ai-action-card {
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: var(--qola-ai-surface);
+	border: 1px solid var(--qola-ai-border);
+	font-size: 12px;
+}
+
+.qola-ai-action-card.is-ok {
+	border-left: 3px solid #22c55e;
+}
+
+.qola-ai-action-card.is-warn {
+	border-left: 3px solid #f59e0b;
+}
+
+.qola-ai-action-summary {
+	font-weight: 500;
+	color: var(--qola-ai-text);
+}
+
+.qola-ai-action-details {
+	margin: 6px 0 0;
+	padding-left: 16px;
+	color: var(--qola-ai-muted);
+	font-size: 11.5px;
+}
+
+.qola-ai-action-btns {
+	margin-top: 7px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.qola-ai-mini-btn {
+	padding: 4px 9px;
+	border-radius: 6px;
+	border: 1px solid var(--qola-ai-border);
+	background: var(--qola-ai-surface-subtle);
+	color: var(--qola-ai-text);
+	font-size: 11.5px;
+	cursor: pointer;
+	transition: opacity 0.15s ease;
+}
+
+.qola-ai-mini-btn:hover:not(:disabled) {
+	opacity: 0.85;
+}
+
+.qola-ai-mini-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.qola-ai-mini-btn.is-primary {
+	background: var(--qola-ai-accent);
+	border-color: var(--qola-ai-accent);
+	color: #ffffff;
+}
+
+/* 场景快捷提问胶囊 */
+.qola-ai-suggestions {
+	padding: 0 14px 10px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.qola-ai-chip {
+	padding: 6px 10px;
+	border-radius: 999px;
+	border: 1px solid var(--qola-ai-border);
+	background: var(--qola-ai-surface);
+	color: var(--qola-ai-text);
+	font-size: 12px;
+	cursor: pointer;
+	text-align: left;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.qola-ai-chip:hover {
+	background: var(--qola-ai-surface-subtle);
+	border-color: var(--qola-ai-muted);
+}
+
+/* 底部输入区 */
+.qola-ai-footer {
+	padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+	border-top: 1px solid var(--qola-ai-border);
+	background: var(--qola-ai-surface);
+	flex-shrink: 0;
+}
+
+.qola-ai-input-box {
+	display: flex;
+	align-items: flex-end;
+	gap: 8px;
+	padding: 6px 6px 6px 12px;
+	border-radius: 12px;
+	border: 1px solid var(--qola-ai-border);
+	background: var(--qola-ai-surface-subtle);
+}
+
+.qola-ai-input-box:focus-within {
+	border-color: var(--qola-ai-accent);
+}
+
+.qola-ai-textarea {
+	flex: 1;
+	border: none;
+	outline: none;
+	resize: none;
+	background: transparent;
+	color: var(--qola-ai-text);
+	font-size: 13.5px;
+	line-height: 1.45;
+	max-height: 120px;
+	padding: 4px 0;
+}
+
+.qola-ai-send-btn {
+	width: 34px;
+	height: 34px;
+	border: none;
+	border-radius: 9px;
+	background: var(--qola-ai-accent);
+	color: #ffffff;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	flex-shrink: 0;
+	transition: opacity 0.15s ease;
+}
+
+.qola-ai-send-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.qola-ai-footer-tip {
+	margin-top: 6px;
+	font-size: 11px;
+	color: var(--qola-ai-muted);
+	text-align: center;
+}
+
+/* 自动填写字段后的淡蓝高亮提示动画 */
+.qola-ai-field-highlight {
+	border-radius: 8px;
+	animation: qola-ai-field-pulse 2.6s ease;
+}
+
+@keyframes qola-ai-field-pulse {
+	0% {
+		box-shadow: 0 0 0 2px rgba(36, 144, 239, 0.75);
+		background-color: rgba(36, 144, 239, 0.12);
+	}
+	70% {
+		box-shadow: 0 0 0 2px rgba(36, 144, 239, 0.35);
+		background-color: rgba(36, 144, 239, 0.06);
+	}
+	100% {
+		box-shadow: 0 0 0 0 rgba(36, 144, 239, 0);
+		background-color: transparent;
+	}
+}
+
+/* ==================== 手机端响应式适配 (< 768px) ==================== */
+@media (max-width: 767px) {
+	.qola-ai-fab {
+		right: 16px;
+		bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+		width: 52px;
+		height: 52px;
+		padding: 0;
+		justify-content: center;
+	}
+
+	.qola-ai-fab-label {
+		display: none;
+	}
+
+	.qola-ai-backdrop {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: calc(var(--qola-ai-z) + 1);
+		background: rgba(15, 23, 42, 0.45);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.22s ease;
+	}
+
+	.qola-ai-root.is-open .qola-ai-backdrop {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
+	.qola-ai-drawer {
+		top: auto;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		width: 100%;
+		max-width: 100%;
+		height: 90vh;
+		height: 90dvh;
+		border-left: none;
+		border-top: 1px solid var(--qola-ai-border);
+		border-radius: 16px 16px 0 0;
+		transform: translateY(104%);
+	}
+
+	.qola-ai-root.is-open .qola-ai-drawer {
+		transform: translateY(0);
+	}
+
+	.qola-ai-mobile-handle {
+		display: flex;
+		justify-content: center;
+		padding: 8px 0 2px;
+		flex-shrink: 0;
+	}
+
+	.qola-ai-mobile-handle span {
+		width: 38px;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--qola-ai-border);
+	}
+
+	.qola-ai-header {
+		padding: 8px 14px 10px;
+	}
+
+	.qola-ai-context-bar {
+		max-width: 58vw;
+	}
+
+	.qola-ai-icon-btn {
+		width: 38px;
+		height: 38px;
+	}
+
+	.qola-ai-bubble {
+		max-width: 92%;
+		font-size: 14px;
+	}
+
+	/* 16px 防止 iOS Safari 聚焦输入框时强制放大视口 */
+	.qola-ai-textarea {
+		font-size: 16px;
+	}
+
+	.qola-ai-send-btn {
+		width: 38px;
+		height: 38px;
+	}
+
+	.qola-ai-mini-btn {
+		padding: 6px 12px;
+		font-size: 12.5px;
+	}
+}
