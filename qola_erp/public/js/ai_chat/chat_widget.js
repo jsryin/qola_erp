@@ -1,6 +1,6 @@
 /**
  * Qola 智能助手全局聊天组件（适配电脑端右侧抽屉 + 手机端底部抽屉）
- * 依赖：qola_erp.ai.MarkdownRenderer, qola_erp.ai.ActionRunner
+ * 依赖：qola_erp.ai.MarkdownRenderer, qola_erp.ai.ActionRunner, qola_erp.ai.DrawerResizer
  */
 
 frappe.provide("qola_erp.ai");
@@ -99,9 +99,20 @@ frappe.provide("qola_erp.ai");
 			this.undoSnapshots = new Map();
 
 			this.buildDom();
+			this.initResizer();
 			this.bindEvents();
 			this.renderMessages();
 			this.updatePageContextBar();
+		}
+
+		initResizer() {
+			if (!qola_erp.ai.DrawerResizer) return;
+			this.resizer = new qola_erp.ai.DrawerResizer({
+				rootEl: this.$root[0],
+				drawerEl: this.$drawer[0],
+				handleEl: this.$resizer[0],
+				mobileBreakpoint: MOBILE_BREAKPOINT,
+			});
 		}
 
 		loadHistory() {
@@ -139,6 +150,14 @@ frappe.provide("qola_erp.ai");
 					<div class="qola-ai-backdrop" data-action="close"></div>
 
 					<aside class="qola-ai-drawer" role="dialog" aria-label="Qola 智能助手" aria-hidden="true">
+						<div
+							class="qola-ai-resizer"
+							role="separator"
+							aria-orientation="vertical"
+							aria-label="拖动调整侧边栏宽度，双击恢复默认"
+							tabindex="0"
+							title="拖动调整宽度（双击恢复默认）"
+						></div>
 						<div class="qola-ai-mobile-handle" aria-hidden="true"><span></span></div>
 						<header class="qola-ai-header">
 							<div class="qola-ai-title-wrap">
@@ -185,6 +204,7 @@ frappe.provide("qola_erp.ai");
 			this.$root = $(html).appendTo(document.body);
 			this.$fab = this.$root.find(".qola-ai-fab");
 			this.$drawer = this.$root.find(".qola-ai-drawer");
+			this.$resizer = this.$root.find(".qola-ai-resizer");
 			this.$messages = this.$root.find('[data-role="messages"]');
 			this.$suggestions = this.$root.find('[data-role="suggestions"]');
 			this.$contextBar = this.$root.find('[data-role="context-bar"]');
@@ -342,6 +362,9 @@ frappe.provide("qola_erp.ai");
 		}
 
 		close() {
+			if (this.resizer) {
+				this.resizer.cancelDrag();
+			}
 			this.isOpen = false;
 			this.$root.removeClass("is-open");
 			this.$drawer.attr("aria-hidden", "true");

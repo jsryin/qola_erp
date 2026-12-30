@@ -9,6 +9,7 @@
 	--qola-ai-muted: var(--text-muted, #687178);
 	--qola-ai-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
 	--qola-ai-z: 1045;
+	--qola-ai-drawer-width: 400px;
 }
 
 /* 悬浮入口按钮（纯图标流光圆形悬浮球，适配亮暗双主题） */
@@ -150,7 +151,7 @@
 	right: 0;
 	bottom: 0;
 	z-index: calc(var(--qola-ai-z) + 2);
-	width: 400px;
+	width: var(--qola-ai-drawer-width);
 	max-width: 92vw;
 	display: flex;
 	flex-direction: column;
@@ -158,12 +159,99 @@
 	color: var(--qola-ai-text);
 	border-left: 1px solid var(--qola-ai-border);
 	box-shadow: var(--qola-ai-shadow);
-	transform: translateX(104%);
+	transform: translateX(calc(100% + 24px));
 	transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .qola-ai-root.is-open .qola-ai-drawer {
 	transform: translateX(0);
+}
+
+.qola-ai-drawer.is-resetting {
+	transition:
+		width 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+		transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 电脑端左侧宽度拖拽手柄（10px 隐形热区 + 悬停/拖拽态细线与居中握把） */
+.qola-ai-resizer {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: -5px;
+	width: 10px;
+	z-index: 2;
+	cursor: col-resize;
+	touch-action: none;
+	outline: none;
+}
+
+.qola-ai-root:not(.is-open) .qola-ai-resizer {
+	pointer-events: none;
+}
+
+.qola-ai-resizer::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 4px;
+	width: 2px;
+	background: var(--blue-500, #2490ef);
+	opacity: 0;
+	transition: opacity 0.15s ease;
+	pointer-events: none;
+}
+
+.qola-ai-resizer::after {
+	content: "";
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: 4px;
+	height: 36px;
+	border-radius: 999px;
+	background: var(--qola-ai-muted);
+	transform: translate(-50%, -50%) scaleY(0.82);
+	opacity: 0;
+	transition:
+		opacity 0.15s ease,
+		transform 0.15s ease,
+		background-color 0.15s ease;
+	pointer-events: none;
+}
+
+.qola-ai-resizer:hover::before,
+.qola-ai-resizer:focus-visible::before,
+.qola-ai-root.is-resizing .qola-ai-resizer::before {
+	opacity: 0.75;
+}
+
+.qola-ai-resizer:hover::after,
+.qola-ai-resizer:focus-visible::after,
+.qola-ai-root.is-resizing .qola-ai-resizer::after {
+	opacity: 0.85;
+	transform: translate(-50%, -50%) scaleY(1);
+}
+
+.qola-ai-root.is-resizing .qola-ai-resizer::before {
+	opacity: 1;
+}
+
+.qola-ai-root.is-resizing .qola-ai-resizer::after {
+	opacity: 1;
+	background: var(--blue-500, #2490ef);
+}
+
+/* 拖拽期间全局锁定光标并禁用选字与抽屉过渡，避免拖尾卡顿 */
+body.qola-ai-resizing {
+	cursor: col-resize !important;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+body.qola-ai-resizing .qola-ai-drawer {
+	transition: none;
 }
 
 .qola-ai-mobile-handle {
@@ -185,6 +273,12 @@
 	display: flex;
 	align-items: center;
 	gap: 10px;
+	flex: 1;
+	min-width: 0;
+}
+
+.qola-ai-title-wrap > div {
+	flex: 1;
 	min-width: 0;
 }
 
@@ -208,7 +302,7 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	max-width: 230px;
+	max-width: 100%;
 	margin-top: 2px;
 }
 
@@ -904,6 +998,10 @@
 		transform: translateY(0);
 	}
 
+	.qola-ai-resizer {
+		display: none;
+	}
+
 	.qola-ai-mobile-handle {
 		display: flex;
 		justify-content: center;
@@ -920,10 +1018,6 @@
 
 	.qola-ai-header {
 		padding: 8px 14px 10px;
-	}
-
-	.qola-ai-context-bar {
-		max-width: 58vw;
 	}
 
 	.qola-ai-icon-btn {
@@ -972,6 +1066,9 @@
 	.qola-ai-fab-icon,
 	.qola-ai-fab-spark-sub,
 	.qola-ai-fab-spark-dot,
+	.qola-ai-drawer.is-resetting,
+	.qola-ai-resizer::before,
+	.qola-ai-resizer::after,
 	.qola-ai-send-btn,
 	.qola-ai-send-btn::before,
 	.qola-ai-send-icon {
