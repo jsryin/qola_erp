@@ -278,8 +278,9 @@ def search_navigation(query: str = "", limit: int = 12) -> dict:
 	if not query_clean:
 		# 无关键词时返回模块概览，方便用户了解系统整体功能分布
 		modules: dict[str, list[str]] = {}
+		other_module = _("其他")
 		for item in entries:
-			mod = item["module"] or _("其他")
+			mod = item["module"] or other_module
 			bucket = modules.setdefault(mod, [])
 			if len(bucket) < 5:
 				bucket.append(f"{item['label']}({item['name']})")
@@ -301,7 +302,7 @@ def search_navigation(query: str = "", limit: int = 12) -> dict:
 
 	scored.sort(key=lambda pair: (-pair[0], len(pair[1]["label"]), pair[1]["name"]))
 	results = []
-	for _, item in scored[:limit]:
+	for _score, item in scored[:limit]:
 		results.append(
 			{
 				"type": item["type"],
