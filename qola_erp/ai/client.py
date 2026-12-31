@@ -1,22 +1,22 @@
 # Copyright (c) 2026, jvx and contributors
 # For license information, please see license.txt
 
-"""OpenAI 兼容对话客户端与多轮工具调用编排。"""
+"""OpenAI 兼容流式对话客户端与多轮工具调用编排。"""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 
 import frappe
-import requests
 
+from qola_erp.ai.stream import QolaAIError, extract_thinking, stream_chat_completions
 from qola_erp.ai.tools import TOOLS, execute_tool, get_tool_status_label
 from qola_erp.qola_erp.doctype.qola_ai_settings.qola_ai_settings import get_ai_settings
 
 MAX_TOOL_ROUNDS = 5
 MAX_HISTORY_MESSAGES = 12
-THINKING_FIELDS = ("reasoning_content", "reasoning", "think")
 
 # 检测模型未调用工具却口头宣称“已打开/已跳转”或“已填写”的幻觉回复
 _FAKE_NAVIGATE_RE = re.compile(
@@ -30,21 +30,9 @@ _FAKE_FILL_RE = re.compile(
 )
 _SYSTEM_NOTE_RE = re.compile(r"\n?\[系统记录：[^\n]*\]")
 
-# 复用进程级 HTTP Session，减少 TLS 握手开销
-_HTTP_SESSION = requests.Session()
-
-
-def _extract_thinking(msg: dict) -> str:
-	"""提取模型返回的思考内容，兼容主流推理模型的多种思考字段命名。"""
-	for field in THINKING_FIELDS:
-		value = msg.get(field)
-		if isinstance(value, str):
-			return value
-	return ""
-
 
 def _publish_status(request_id: str | None, text: str) -> None:
-	"""向当前用户的聊天框推送实时进度提示（静默容错，不影响主流程）。"""
+	"""向同步调用方推送实时进度提示（静默容错，不影响主流程）。"""
 	if not request_id:
 		return
 	try:
@@ -66,7 +54,9 @@ def _build_system_prompt(page_context: dict, custom_prompt: str) -> str:
 	if page_context.get("title"):
 		ctx_lines.append(f"- 当前页面标题：{page_context['title']}")
 	if page_context.get("doctype"):
-		status_text = "新建未保存" if page_context.get("is_new") else f"单据编号 {page_context.get('docname', '')}"
+		status_text = (
+			"新建未保存" if page_context.get("is_new") else f"单据编号 {page_context.get('docname', '')}"
+		)
 		docstatus = page_context.get("docstatus")
 		if docstatus == 1:
 			status_text += "（已提交，不可直接编辑）"
@@ -171,59 +161,9 @@ def _sanitize_history(history: list | None) -> list[dict]:
 		entry = {"role": role, "content": content_text}
 		if role == "assistant":
 			# 部分推理模型要求多轮历史中的每条 assistant 消息都携带思考字段
-			entry["reasoning_content"] = _extract_thinking(item)[:2000]
+			entry["reasoning_content"] = extract_thinking(item)[:2000]
 		cleaned.append(entry)
 	return cleaned
-
-
-class QolaAIError(Exception):
-	"""面向用户的可预期业务提示异常（在聊天框内温和展示，不触发全局错误弹窗）。"""
-
-
-def _call_chat_completions(settings: dict, messages: list[dict]) -> dict:
-	"""调用 OpenAI 兼容的 /chat/completions 接口。"""
-	base_url = settings["api_base_url"].rstrip("/")
-	endpoint = base_url if base_url.endswith("/chat/completions") else f"{base_url}/chat/completions"
-
-	headers = {
-		"Authorization": f"Bearer {settings['api_key']}",
-		"Content-Type": "application/json",
-	}
-	payload = {
-		"model": settings["model_name"],
-		"messages": messages,
-		"tools": TOOLS,
-		"tool_choice": "auto",
-		"temperature": settings["temperature"],
-		"max_tokens": settings["max_tokens"],
-	}
-
-	try:
-		resp = _HTTP_SESSION.post(
-			endpoint,
-			headers=headers,
-			json=payload,
-			timeout=settings["request_timeout"],
-		)
-	except requests.Timeout:
-		raise QolaAIError("智能助手请求超时，请稍后重试或适当增大 Qola AI Settings 中的超时时间。")
-	except requests.RequestException as exc:
-		frappe.log_error(title="Qola AI 网络异常", message=str(exc))
-		raise QolaAIError("无法连接到 AI 服务，请检查网络连通性与 API 地址配置。")
-
-	if resp.status_code == 401:
-		raise QolaAIError("AI 服务鉴权失败（401），请检查 Qola AI Settings 中的 API Key 是否有效。")
-	if resp.status_code == 429:
-		raise QolaAIError("AI 服务当前请求频率过高（429），请稍后再试。")
-	if resp.status_code >= 400:
-		detail = resp.text[:1000]
-		frappe.log_error(title=f"Qola AI 接口错误 ({resp.status_code})", message=detail)
-		raise QolaAIError(f"AI 服务返回异常（HTTP {resp.status_code}），请联系管理员查看错误日志。")
-
-	try:
-		return resp.json()
-	except ValueError:
-		raise QolaAIError("AI 服务返回了无法解析的数据格式，请稍后重试。")
 
 
 def _parse_tool_args(raw_args) -> dict:
@@ -239,13 +179,8 @@ def _parse_tool_args(raw_args) -> dict:
 		return {}
 
 
-def run_chat(
-	message: str,
-	history: list | None = None,
-	page_context: dict | None = None,
-	request_id: str | None = None,
-) -> dict:
-	"""执行完整的对话与多轮工具调用闭环，返回回复文本与前端动作列表。"""
+def get_validated_ai_settings() -> dict:
+	"""读取并校验 AI 配置（优先走 Redis 缓存，不增加数据库压力）。"""
 	settings = get_ai_settings()
 	if not settings.get("enabled"):
 		raise QolaAIError("智能助手当前已停用，请在 Qola AI Settings 中启用。")
@@ -255,10 +190,30 @@ def run_chat(
 		raise QolaAIError("尚未配置 AI API Key，请联系系统管理员在「Qola AI Settings」中完成配置。")
 	if not settings.get("model_name"):
 		raise QolaAIError("尚未配置 AI 模型名称，请联系系统管理员在「Qola AI Settings」中完成配置。")
+	return settings
 
+
+def stream_chat(
+	message: str,
+	history: list | None = None,
+	page_context: dict | None = None,
+	settings: dict | None = None,
+) -> Iterator[dict]:
+	"""以流式事件方式执行完整对话与多轮工具调用闭环。
+
+	产出事件结构：
+	- {"type": "status", "text": "..."}
+	- {"type": "delta", "content": "..."}
+	- {"type": "replace", "content": ""}
+	- {"type": "done", "reply": "...", "actions": [...], "traces": [...]}
+	"""
+	active_settings = settings or get_validated_ai_settings()
 	page_ctx = page_context if isinstance(page_context, dict) else {}
 	messages: list[dict] = [
-		{"role": "system", "content": _build_system_prompt(page_ctx, settings.get("system_prompt", ""))},
+		{
+			"role": "system",
+			"content": _build_system_prompt(page_ctx, active_settings.get("system_prompt", "")),
+		},
 		*_sanitize_history(history),
 		{"role": "user", "content": message.strip()},
 	]
@@ -267,15 +222,24 @@ def run_chat(
 	tool_traces: list[str] = []
 	action_retried = False
 
-	_publish_status(request_id, "正在理解你的需求…")
+	yield {"type": "status", "text": "正在理解你的需求…"}
 
 	for _round in range(MAX_TOOL_ROUNDS):
-		data = _call_chat_completions(settings, messages)
-		choices = data.get("choices") or []
-		if not choices:
+		assistant_msg: dict | None = None
+		round_streamed_text = False
+
+		for kind, payload in stream_chat_completions(active_settings, messages, TOOLS):
+			if kind == "thinking":
+				yield {"type": "status", "text": "正在深度思考…"}
+			elif kind == "delta":
+				round_streamed_text = True
+				yield {"type": "delta", "content": payload}
+			elif kind == "message":
+				assistant_msg = payload
+
+		if not assistant_msg:
 			raise QolaAIError("AI 服务未返回有效回复，请稍后重试。")
 
-		assistant_msg = choices[0].get("message") or {}
 		tool_calls = assistant_msg.get("tool_calls") or []
 
 		# 模型没有再发起工具调用，先校验是否存在“未调工具却口头宣称已执行”的幻觉
@@ -289,12 +253,14 @@ def run_chat(
 			if claimed_action:
 				action_retried = True
 				tool_hint = "navigate_to" if claimed_action == "navigate" else "fill_form"
-				_publish_status(request_id, "正在确认并执行页面操作…")
+				if round_streamed_text:
+					yield {"type": "replace", "content": ""}
+				yield {"type": "status", "text": "正在确认并执行页面操作…"}
 				messages.append(
 					{
 						"role": "assistant",
 						"content": assistant_msg.get("content") or "",
-						"reasoning_content": _extract_thinking(assistant_msg),
+						"reasoning_content": extract_thinking(assistant_msg),
 					}
 				)
 				messages.append(
@@ -311,18 +277,24 @@ def run_chat(
 
 			if not reply_text and pending_actions:
 				reply_text = "已为你准备好页面操作，请查看页面变化。"
-			return {
+			yield {
+				"type": "done",
 				"reply": reply_text or "已完成处理。",
 				"actions": pending_actions,
 				"traces": tool_traces,
 			}
+			return
+
+		# 若模型在工具调用前输出了过渡性草稿文字，清空前端草稿避免与最终答复重复拼接
+		if round_streamed_text:
+			yield {"type": "replace", "content": ""}
 
 		# 把本轮 assistant 的 tool_calls 与思考内容放回上下文，满足推理模型多轮校验
 		messages.append(
 			{
 				"role": "assistant",
 				"content": assistant_msg.get("content") or "",
-				"reasoning_content": _extract_thinking(assistant_msg),
+				"reasoning_content": extract_thinking(assistant_msg),
 				"tool_calls": tool_calls,
 			}
 		)
@@ -335,7 +307,7 @@ def run_chat(
 
 			status_label = get_tool_status_label(tool_name, tool_args)
 			tool_traces.append(status_label)
-			_publish_status(request_id, status_label)
+			yield {"type": "status", "text": status_label}
 
 			result = execute_tool(
 				tool_name=tool_name,
@@ -353,8 +325,35 @@ def run_chat(
 			)
 
 	# 达到最大工具轮次保护，给出清晰收尾
-	return {
+	yield {
+		"type": "done",
 		"reply": "我已完成前几步查询与操作准备，请查看当前页面结果；如需继续补充，请直接告诉我。",
 		"actions": pending_actions,
 		"traces": tool_traces,
+	}
+
+
+def run_chat(
+	message: str,
+	history: list | None = None,
+	page_context: dict | None = None,
+	request_id: str | None = None,
+) -> dict:
+	"""兼容同步调用入口：复用 stream_chat 编排逻辑，返回完整回复与动作列表。"""
+	final_result: dict | None = None
+	for event in stream_chat(message=message, history=history, page_context=page_context):
+		event_type = event.get("type")
+		if event_type == "status":
+			_publish_status(request_id, event.get("text") or "")
+		elif event_type == "done":
+			final_result = {
+				"reply": event.get("reply") or "已完成处理。",
+				"actions": event.get("actions") or [],
+				"traces": event.get("traces") or [],
+			}
+
+	return final_result or {
+		"reply": "已完成处理。",
+		"actions": [],
+		"traces": [],
 	}

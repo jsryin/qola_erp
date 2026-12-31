@@ -1,6 +1,6 @@
 /**
  * Qola 智能助手全局聊天组件（适配电脑端右侧抽屉 + 手机端底部抽屉）
- * 依赖：qola_erp.ai.MarkdownRenderer, qola_erp.ai.ActionRunner, qola_erp.ai.DrawerResizer
+ * 依赖：qola_erp.ai.MarkdownRenderer, qola_erp.ai.ActionRunner, qola_erp.ai.DrawerResizer, qola_erp.ai.StreamClient
  */
 
 frappe.provide("qola_erp.ai");
@@ -11,6 +11,8 @@ frappe.provide("qola_erp.ai");
 	const STORAGE_PREFIX = "qola_ai_chat_v1_";
 	const MAX_STORED_MESSAGES = 30;
 	const MOBILE_BREAKPOINT = 768;
+	const STREAM_RENDER_INTERVAL_MS = 50;
+	const AUTO_SCROLL_THRESHOLD_PX = 64;
 
 	// 右下角悬浮入口 AI 流光星芒图标（独立常量，保持模板整洁）
 	const FAB_ICON_SVG = `
@@ -45,6 +47,13 @@ frappe.provide("qola_erp.ai");
 				stroke-linecap="round"
 				stroke-linejoin="round"
 			/>
+		</svg>
+	`;
+
+	// 流式输出中的停止生成图标
+	const STOP_ICON_SVG = `
+		<svg class="qola-ai-stop-svg" viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
+			<rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" />
 		</svg>
 	`;
 
@@ -93,7 +102,8 @@ frappe.provide("qola_erp.ai");
 			this.isOpen = false;
 			this.isSending = false;
 			this.isRefreshingConfig = false;
-			this.activeRequestId = null;
+			this.abortController = null;
+			this.streamSeq = 0;
 			this.messages = this.loadHistory();
 			// 撤销快照保存在当前页面内存（切页即失效，无需持久化）
 			this.undoSnapshots = new Map();
@@ -193,7 +203,7 @@ frappe.provide("qola_erp.ai");
 								></textarea>
 								<button type="button" class="qola-ai-send-btn" data-action="send" aria-label="发送" title="发送">
 									<span class="qola-ai-send-icon" aria-hidden="true">${SEND_ICON_SVG}</span>
-									<span class="qola-ai-send-spinner" aria-hidden="true"></span>
+									<span class="qola-ai-stop-icon" aria-hidden="true">${STOP_ICON_SVG}</span>
 								</button>
 							</div>
 						</footer>
@@ -221,7 +231,13 @@ frappe.provide("qola_erp.ai");
 				frappe.set_route("Form", "Qola AI Settings", "Qola AI Settings");
 				if (isMobileViewport()) this.close();
 			});
-			this.$sendBtn.on("click", () => this.handleSend());
+			this.$sendBtn.on("click", () => {
+				if (this.isSending) {
+					this.stopStreaming();
+				} else {
+					this.handleSend();
+				}
+			});
 
 			// 输入框自适应高度 & 键盘快捷键（PC 端 Enter 发送，Shift+Enter 换行）
 			this.$input.on("input", () => this.autoResizeInput());
@@ -283,16 +299,6 @@ frappe.provide("qola_erp.ai");
 			if (frappe.router && typeof frappe.router.on === "function") {
 				frappe.router.on("change", () => {
 					setTimeout(() => this.updatePageContextBar(), 220);
-				});
-			}
-
-			// 订阅后端工具调用进度推送
-			if (frappe.realtime && typeof frappe.realtime.on === "function") {
-				frappe.realtime.on("qola_ai_status", (data) => {
-					if (!data || !this.activeRequestId || data.request_id !== this.activeRequestId) {
-						return;
-					}
-					this.updateThinkingText(data.text);
 				});
 			}
 		}
@@ -370,8 +376,20 @@ frappe.provide("qola_erp.ai");
 			this.$drawer.attr("aria-hidden", "true");
 		}
 
+		stopStreaming() {
+			if (this.abortController) {
+				this.abortController.abort();
+			}
+		}
+
 		clearChat() {
-			if (this.isSending) return;
+			if (this.isSending) {
+				// 递增序号使在途回调失效，并主动中止底层 HTTP 流
+				this.streamSeq += 1;
+				this.stopStreaming();
+				this.abortController = null;
+				this.setSending(false);
+			}
 			this.messages = [];
 			this.undoSnapshots.clear();
 			this.saveHistory();
@@ -459,6 +477,52 @@ frappe.provide("qola_erp.ai");
 			this.scrollToBottom();
 		}
 
+		buildActionCardsDom(actionResults) {
+			if (!Array.isArray(actionResults) || !actionResults.length) return null;
+
+			const $cards = $('<div class="qola-ai-action-list"></div>');
+			for (const item of actionResults) {
+				const statusClass = item.ok ? "is-ok" : "is-warn";
+				const $card = $(`
+					<div class="qola-ai-action-card ${statusClass}">
+						<div class="qola-ai-action-summary">${escapeHtml(item.summary || "")}</div>
+					</div>
+				`);
+
+				if (Array.isArray(item.details) && item.details.length) {
+					const listHtml = item.details
+						.slice(0, 8)
+						.map((line) => `<li>${escapeHtml(line)}</li>`)
+						.join("");
+					$card.append(`<ul class="qola-ai-action-details">${listHtml}</ul>`);
+				}
+
+				const $btns = $('<div class="qola-ai-action-btns"></div>');
+				if (item.action && item.action.type === "navigate") {
+					const $reopen = $(
+						'<button type="button" class="qola-ai-mini-btn" data-card-action="re-navigate">再次打开</button>'
+					);
+					$reopen.data("payload", item.action);
+					$btns.append($reopen);
+				}
+				if (item.snapshotId && this.undoSnapshots.has(item.snapshotId)) {
+					$btns.append(
+						`<button type="button" class="qola-ai-mini-btn" data-card-action="undo-fill" data-snapshot-id="${escapeHtml(item.snapshotId)}">撤销填写</button>`
+					);
+				}
+				if (item.ok && isMobileViewport()) {
+					$btns.append(
+						'<button type="button" class="qola-ai-mini-btn is-primary" data-card-action="view-page">查看页面</button>'
+					);
+				}
+				if ($btns.children().length) {
+					$card.append($btns);
+				}
+				$cards.append($card);
+			}
+			return $cards;
+		}
+
 		appendMessageDom(msg) {
 			const isUser = msg.role === "user";
 			const bodyHtml = isUser
@@ -471,76 +535,44 @@ frappe.provide("qola_erp.ai");
 				</div>
 			`);
 
-			if (!isUser && Array.isArray(msg.actionResults) && msg.actionResults.length) {
-				const $cards = $('<div class="qola-ai-action-list"></div>');
-				for (const item of msg.actionResults) {
-					const statusClass = item.ok ? "is-ok" : "is-warn";
-					const $card = $(`
-						<div class="qola-ai-action-card ${statusClass}">
-							<div class="qola-ai-action-summary">${escapeHtml(item.summary || "")}</div>
-						</div>
-					`);
-
-					if (Array.isArray(item.details) && item.details.length) {
-						const listHtml = item.details
-							.slice(0, 8)
-							.map((line) => `<li>${escapeHtml(line)}</li>`)
-							.join("");
-						$card.append(`<ul class="qola-ai-action-details">${listHtml}</ul>`);
-					}
-
-					const $btns = $('<div class="qola-ai-action-btns"></div>');
-					if (item.action && item.action.type === "navigate") {
-						const $reopen = $(
-							'<button type="button" class="qola-ai-mini-btn" data-card-action="re-navigate">再次打开</button>'
-						);
-						$reopen.data("payload", item.action);
-						$btns.append($reopen);
-					}
-					if (item.snapshotId && this.undoSnapshots.has(item.snapshotId)) {
-						$btns.append(
-							`<button type="button" class="qola-ai-mini-btn" data-card-action="undo-fill" data-snapshot-id="${escapeHtml(item.snapshotId)}">撤销填写</button>`
-						);
-					}
-					if (item.ok && isMobileViewport()) {
-						$btns.append(
-							'<button type="button" class="qola-ai-mini-btn is-primary" data-card-action="view-page">查看页面</button>'
-						);
-					}
-					if ($btns.children().length) {
-						$card.append($btns);
-					}
-					$cards.append($card);
+			if (!isUser) {
+				const $cards = this.buildActionCardsDom(msg.actionResults);
+				if ($cards) {
+					$item.find(".qola-ai-bubble").append($cards);
 				}
-				$item.find(".qola-ai-bubble").append($cards);
 			}
 
 			this.$messages.append($item);
 		}
 
-		showThinking(text) {
-			this.removeThinking();
-			const $node = $(`
-				<div class="qola-ai-msg is-assistant is-thinking" data-role="thinking">
+		/** 创建流式输出专用的助手消息气泡（内含进度状态行与增量正文容器） */
+		createStreamingBubble(initialStatus) {
+			const $item = $(`
+				<div class="qola-ai-msg is-assistant is-streaming">
 					<div class="qola-ai-bubble">
-						<span class="qola-ai-spinner" aria-hidden="true"></span>
-						<span class="qola-ai-thinking-text">${escapeHtml(text || "正在思考…")}</span>
+						<div class="qola-ai-stream-status" data-role="stream-status">
+							<span class="qola-ai-spinner" aria-hidden="true"></span>
+							<span class="qola-ai-thinking-text">${escapeHtml(initialStatus || "正在理解你的需求…")}</span>
+						</div>
+						<div class="qola-ai-md" data-role="stream-content" style="display:none;"></div>
 					</div>
 				</div>
 			`);
-			this.$messages.append($node);
+			this.$messages.append($item);
 			this.scrollToBottom();
+			return {
+				$item,
+				$bubble: $item.find(".qola-ai-bubble"),
+				$status: $item.find('[data-role="stream-status"]'),
+				$statusText: $item.find(".qola-ai-thinking-text"),
+				$content: $item.find('[data-role="stream-content"]'),
+			};
 		}
 
-		updateThinkingText(text) {
-			const $txt = this.$messages.find('[data-role="thinking"] .qola-ai-thinking-text');
-			if ($txt.length && text) {
-				$txt.text(text);
-			}
-		}
-
-		removeThinking() {
-			this.$messages.find('[data-role="thinking"]').remove();
+		isNearBottom() {
+			const el = this.$messages[0];
+			if (!el) return true;
+			return el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_THRESHOLD_PX;
 		}
 
 		scrollToBottom() {
@@ -554,9 +586,10 @@ frappe.provide("qola_erp.ai");
 			const sending = Boolean(flag);
 			this.isSending = sending;
 			this.$sendBtn
-				.prop("disabled", sending)
 				.toggleClass("is-sending", sending)
-				.attr("aria-busy", sending ? "true" : "false");
+				.attr("aria-busy", sending ? "true" : "false")
+				.attr("aria-label", sending ? "停止生成" : "发送")
+				.attr("title", sending ? "停止生成" : "发送");
 			this.$input.prop("disabled", sending);
 		}
 
@@ -593,47 +626,154 @@ frappe.provide("qola_erp.ai");
 			this.autoResizeInput();
 			this.setSending(true);
 
-			const requestId = `qai_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-			this.activeRequestId = requestId;
-			this.showThinking("正在理解你的需求…");
+			const seq = ++this.streamSeq;
+			const isStale = () => seq !== this.streamSeq;
+			const controller = new AbortController();
+			this.abortController = controller;
 
 			const pageContext = qola_erp.ai.ActionRunner.getPageContext();
+			const bubble = this.createStreamingBubble("正在理解你的需求…");
+
+			let streamText = "";
+			let doneEvent = null;
+			let errorMessage = null;
+			let renderTimer = null;
+			let renderRaf = null;
+			let lastRenderAt = 0;
+
+			const cancelScheduledRender = () => {
+				if (renderTimer !== null) {
+					clearTimeout(renderTimer);
+					renderTimer = null;
+				}
+				if (renderRaf !== null) {
+					cancelAnimationFrame(renderRaf);
+					renderRaf = null;
+				}
+			};
+
+			const renderContentNow = (contentText) => {
+				cancelScheduledRender();
+				if (isStale()) return;
+				lastRenderAt = performance.now();
+				const shouldStick = this.isNearBottom();
+
+				if (contentText) {
+					bubble.$content.html(qola_erp.ai.MarkdownRenderer.render(contentText)).show();
+					bubble.$status.hide();
+				} else {
+					bubble.$content.empty().hide();
+					bubble.$status.show();
+				}
+
+				if (shouldStick) {
+					this.scrollToBottom();
+				}
+			};
+
+			const scheduleRender = () => {
+				if (renderTimer !== null || renderRaf !== null) return;
+				const elapsed = performance.now() - lastRenderAt;
+				const flush = () => {
+					renderRaf = requestAnimationFrame(() => {
+						renderRaf = null;
+						renderContentNow(streamText);
+					});
+				};
+				if (elapsed >= STREAM_RENDER_INTERVAL_MS) {
+					flush();
+				} else {
+					renderTimer = setTimeout(() => {
+						renderTimer = null;
+						flush();
+					}, STREAM_RENDER_INTERVAL_MS - elapsed);
+				}
+			};
+
+			const updateStatus = (statusText) => {
+				if (isStale() || !statusText) return;
+				const shouldStick = this.isNearBottom();
+				bubble.$statusText.text(statusText);
+				bubble.$status.show();
+				if (shouldStick) {
+					this.scrollToBottom();
+				}
+			};
 
 			try {
-				const resp = await frappe.call({
-					method: "qola_erp.ai.api.chat",
-					args: {
-						message: text,
-						history: JSON.stringify(historyPayload),
-						page_context: JSON.stringify(pageContext),
-						request_id: requestId,
+				await qola_erp.ai.StreamClient.streamChat({
+					message: text,
+					history: historyPayload,
+					pageContext,
+					signal: controller.signal,
+					onStatus: (statusText) => {
+						updateStatus(statusText);
 					},
-					quiet: true,
+					onDelta: (chunk) => {
+						if (isStale()) return;
+						streamText += chunk;
+						scheduleRender();
+					},
+					onReplace: (nextContent) => {
+						if (isStale()) return;
+						streamText = nextContent || "";
+						renderContentNow(streamText);
+					},
+					onDone: (event) => {
+						if (isStale()) return;
+						doneEvent = event;
+					},
+					onError: (errText) => {
+						if (isStale()) return;
+						errorMessage = errText;
+					},
 				});
 
-				const payload = (resp && resp.message) || {};
-				if (payload.ok === false) {
-					this.removeThinking();
+				if (isStale()) return;
+
+				if (errorMessage) {
+					const finalContent = streamText.trim()
+						? `${streamText.trim()}\n\n⚠️ ${errorMessage}`
+						: `⚠️ ${errorMessage}`;
+					renderContentNow(finalContent);
+					bubble.$status.remove();
+					bubble.$item.removeClass("is-streaming");
 					const warnMsg = {
 						role: "assistant",
-						content: `⚠️ ${payload.error || "请求未能完成，请稍后重试。"}`,
-						isError: true,
+						content: finalContent,
+						isError: !streamText.trim(),
 					};
 					this.messages.push(warnMsg);
 					this.saveHistory();
-					this.appendMessageDom(warnMsg);
-					this.scrollToBottom();
 					return;
 				}
+
 				if (!this.config.configured) {
 					this.applyConfig({ configured: true });
 				}
-				const actions = Array.isArray(payload.actions) ? payload.actions : [];
+
+				const finalReply = (doneEvent && doneEvent.reply) || streamText.trim();
+				if (!finalReply) {
+					const fallbackErr = "⚠️ 连接意外中断，请稍后重试。";
+					renderContentNow(fallbackErr);
+					bubble.$status.remove();
+					bubble.$item.removeClass("is-streaming");
+					this.messages.push({ role: "assistant", content: fallbackErr, isError: true });
+					this.saveHistory();
+					return;
+				}
+
+				// 先以最终文本执行一次完整渲染，确保 Markdown 语法完整闭合
+				renderContentNow(finalReply);
+
+				const actions = (doneEvent && Array.isArray(doneEvent.actions) && doneEvent.actions) || [];
 				let actionResults = [];
 
 				if (actions.length) {
-					this.updateThinkingText("正在执行页面操作…");
+					updateStatus("正在执行页面操作…");
 					const rawResults = await qola_erp.ai.ActionRunner.runActions(actions);
+					if (isStale()) return;
+
 					actionResults = rawResults.map((r) => {
 						const item = {
 							ok: r.ok,
@@ -648,45 +788,65 @@ frappe.provide("qola_erp.ai");
 						}
 						return item;
 					});
+
+					const $cards = this.buildActionCardsDom(actionResults);
+					if ($cards) {
+						bubble.$bubble.append($cards);
+					}
 					this.updatePageContextBar();
 				}
 
-				this.removeThinking();
-				const assistantMsg = {
-					role: "assistant",
-					content: payload.reply || "已完成处理。",
-					actionResults,
-				};
-				this.messages.push(assistantMsg);
-				this.saveHistory();
-				this.appendMessageDom(assistantMsg);
-				this.scrollToBottom();
-			} catch (err) {
-				this.removeThinking();
-				let errText = "请求失败，请稍后重试。";
-				if (err && err._server_messages) {
-					try {
-						const msgs = JSON.parse(err._server_messages);
-						const first = msgs && msgs[0] ? JSON.parse(msgs[0]) : null;
-						if (first && first.message) {
-							errText = $("<div>").html(first.message).text();
-						}
-					} catch (_e) {
-						// 保留默认提示
-					}
-				} else if (err && err.message) {
-					errText = err.message;
+				bubble.$status.remove();
+				bubble.$item.removeClass("is-streaming");
+				if (this.isNearBottom()) {
+					this.scrollToBottom();
 				}
-				const errMsg = { role: "assistant", content: `⚠️ ${errText}`, isError: true };
-				this.messages.push(errMsg);
+
+				this.messages.push({
+					role: "assistant",
+					content: finalReply,
+					actionResults,
+				});
 				this.saveHistory();
-				this.appendMessageDom(errMsg);
-				this.scrollToBottom();
+			} catch (err) {
+				cancelScheduledRender();
+				if (isStale()) return;
+
+				if (err && err.name === "AbortError") {
+					bubble.$status.remove();
+					bubble.$item.removeClass("is-streaming");
+					const partial = streamText.trim();
+					if (partial) {
+						renderContentNow(partial);
+						this.messages.push({ role: "assistant", content: partial });
+						this.saveHistory();
+					} else {
+						bubble.$item.remove();
+					}
+					return;
+				}
+
+				const errText = (err && err.message) || "请求失败，请稍后重试。";
+				const finalContent = streamText.trim()
+					? `${streamText.trim()}\n\n⚠️ ${errText}`
+					: `⚠️ ${errText}`;
+				renderContentNow(finalContent);
+				bubble.$status.remove();
+				bubble.$item.removeClass("is-streaming");
+				this.messages.push({
+					role: "assistant",
+					content: finalContent,
+					isError: !streamText.trim(),
+				});
+				this.saveHistory();
 			} finally {
-				this.activeRequestId = null;
-				this.setSending(false);
-				if (this.isOpen && !isMobileViewport()) {
-					this.$input.trigger("focus");
+				cancelScheduledRender();
+				if (!isStale()) {
+					this.abortController = null;
+					this.setSending(false);
+					if (this.isOpen && !isMobileViewport()) {
+						this.$input.trigger("focus");
+					}
 				}
 			}
 		}

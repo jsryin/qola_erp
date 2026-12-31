@@ -647,12 +647,42 @@ body.qola-ai-resizing .qola-ai-drawer {
 	display: block;
 }
 
-/* 思考状态指示 */
-.qola-ai-msg.is-thinking .qola-ai-bubble {
+/* 思考与流式输出状态指示 */
+.qola-ai-stream-status {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
 	color: var(--qola-ai-muted);
+	font-size: 12.5px;
+}
+
+.qola-ai-msg.is-streaming .qola-ai-stream-status + .qola-ai-md:not(:empty) {
+	margin-top: 6px;
+}
+
+.qola-ai-msg.is-streaming .qola-ai-md > p:last-child::after,
+.qola-ai-msg.is-streaming .qola-ai-md > ul:last-child > li:last-child::after,
+.qola-ai-msg.is-streaming .qola-ai-md > ol:last-child > li:last-child::after {
+	content: "";
+	display: inline-block;
+	width: 6px;
+	height: 13px;
+	margin-left: 3px;
+	border-radius: 2px;
+	background: var(--qola-ai-text);
+	opacity: 0.65;
+	vertical-align: -2px;
+	animation: qola-ai-cursor-blink 1s steps(2, start) infinite;
+}
+
+@keyframes qola-ai-cursor-blink {
+	0%,
+	100% {
+		opacity: 0.72;
+	}
+	50% {
+		opacity: 0.12;
+	}
 }
 
 .qola-ai-spinner {
@@ -902,24 +932,36 @@ body.qola-ai-resizing .qola-ai-drawer {
 	transform: translateY(-1.5px);
 }
 
-.qola-ai-send-spinner {
+.qola-ai-stop-icon {
 	display: none;
 	position: relative;
 	z-index: 1;
-	width: 15px;
-	height: 15px;
-	border: 2px solid rgba(255, 255, 255, 0.36);
-	border-top-color: #ffffff;
-	border-radius: 50%;
-	animation: qola-ai-spin 0.75s linear infinite;
+	align-items: center;
+	justify-content: center;
+}
+
+.qola-ai-stop-svg {
+	display: block;
 }
 
 .qola-ai-send-btn.is-sending .qola-ai-send-icon {
 	display: none;
 }
 
-.qola-ai-send-btn.is-sending .qola-ai-send-spinner {
-	display: block;
+.qola-ai-send-btn.is-sending .qola-ai-stop-icon {
+	display: inline-flex;
+}
+
+.qola-ai-send-btn.is-sending {
+	background: var(--qola-ai-text);
+	color: var(--qola-ai-surface);
+	border-color: transparent;
+	box-shadow: 0 3px 10px -2px rgba(15, 23, 42, 0.28);
+}
+
+.qola-ai-send-btn.is-sending:hover {
+	transform: scale(1.05);
+	opacity: 0.92;
 }
 
 .qola-ai-send-btn:disabled {
@@ -1073,5 +1115,11 @@ body.qola-ai-resizing .qola-ai-drawer {
 	.qola-ai-send-btn::before,
 	.qola-ai-send-icon {
 		transition: none;
+	}
+
+	.qola-ai-msg.is-streaming .qola-ai-md > p:last-child::after,
+	.qola-ai-msg.is-streaming .qola-ai-md > ul:last-child > li:last-child::after,
+	.qola-ai-msg.is-streaming .qola-ai-md > ol:last-child > li:last-child::after {
+		animation: none;
 	}
 }
